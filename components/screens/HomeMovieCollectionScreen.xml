@@ -1,0 +1,260 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Home movie collection screen.
+  Shows sub-collections at the top (for arbitrary nesting depth) followed
+  by a grid of video thumbnails with bookmark bars.
+  Structurally identical to PhotoCollectionScreen but uses VideoGridItemRenderer.
+
+  Interface fields:
+    collectionId   - integer
+    collectionName - string
+-->
+<component name="HomeMovieCollectionScreen" extends="Group">
+
+  <interface>
+    <field id="collectionId"   type="integer" value="0"/>
+    <field id="collectionName" type="string"  value=""/>
+  </interface>
+
+  <script type="text/brightscript">
+  <![CDATA[
+    sub init()
+        m.subGrid      = m.top.findNode("subCollectionsGrid")
+        m.videoGrid    = m.top.findNode("videosGrid")
+        m.subRow       = m.top.findNode("subCollectionsRow")
+        m.headerLabel  = m.top.findNode("headerLabel")
+        m.loadingLabel = m.top.findNode("loadingLabel")
+
+        m.subGrid.observeField("itemSelected", "onSubCollectionSelected")
+        m.videoGrid.observeField("itemSelected", "onVideoSelected")
+        m.videoGrid.observeField("itemFocused",  "onVideoFocused")
+
+        m.subCollections = []
+        m.items          = []
+        m.page           = 1
+        m.hasMore        = true
+        m.loadingMore    = false
+
+        m.thumbW = 280
+        m.top.observeField("collectionId", "onCollectionIdSet")
+    end sub
+
+    sub onCollectionIdSet()
+        id = m.top.collectionId
+        if id = 0 then return
+        m.headerLabel.text = m.top.collectionName
+        loadSubCollections(id)
+        loadVideoPage(id, 1)
+    end sub
+
+    ' -------------------------------------------------------------------------
+    ' Data loading
+    ' -------------------------------------------------------------------------
+
+    sub loadSubCollections(id as integer)
+        task = CreateObject("roSGNode", "ApiTask")
+        task.method = "GET"
+        task.url = m.global.serverUrl + "/api/v1/collections/" + id.ToStr() + "/collections"
+        task.accessToken = m.global.accessToken
+        task.requestId = "subcollections"
+        task.observeField("result", "onSubCollectionsResult")
+        task.control = "RUN"
+        m.subTask = task
+    end sub
+
+    sub onSubCollectionsResult(event as object)
+        result = event.getData()
+        if not result.success or result.json = invalid then return
+        subs = result.json
+        if type(subs) <> "roArray" or subs.count() = 0
+            m.subRow.visible = false
+            ' Shift video grid up
+            m.videoGrid.translation = [30, 68]
+            m.videoGrid.height = 618
+            return
+        end if
+
+        m.subCollections = subs
+        content = CreateObject("roSGNode", "ContentNode")
+        for each s in subs
+            child = CreateObject("roSGNode", "ContentNode")
+            child.title = s.name
+            imgUrl = m.global.serverUrl + "/images/collections/" + s.id.ToStr() + "/cover"
+            child.HDPosterUrl = imgUrl + "?access_token=" + m.global.accessToken + "&format=webp"
+            content.appendChild(child)
+        end for
+        m.subGrid.content = content
+        m.subRow.visible = true
+    end sub
+
+    sub loadVideoPage(id as integer, page as integer)
+        m.loadingMore = true
+        url = m.global.serverUrl + "/api/v1/collections/" + id.ToStr() + "/items?page=" + page.ToStr() + "&page_size=50"
+        task = CreateObject("roSGNode", "ApiTask")
+        task.method = "GET"
+        task.url = url
+        task.accessToken = m.global.accessToken
+        task.requestId = "items_" + page.ToStr()
+        task.observeField("result", "onItemsResult")
+        task.control = "RUN"
+        m.videoTask = task
+    end sub
+
+    sub onItemsResult(event as object)
+        m.loadingMore = false
+        result = event.getData()
+        if not result.success or result.json = invalid then return
+
+        data = result.json
+        newItems = data.items
+        if newItems = invalid or type(newItems) <> "roArray" then return
+
+        m.hasMore = (data.next_page <> invalid and data.next_page > 0)
+        m.page = data.page
+
+        if m.videoGrid.content = invalid
+            m.videoGrid.content = CreateObject("roSGNode", "ContentNode")
+        end if
+
+        for each item in newItems
+            m.items.push(item)
+            child = CreateObject("roSGNode", "ContentNode")
+            child.title = item.title
+            imgUrl = m.global.serverUrl + "/images/videos/" + item.id.ToStr() + "/cover"
+            child.HDPosterUrl = imgUrl + "?access_token=" + m.global.accessToken + "&format=webp"
+
+            bw = 0
+            if item.video <> invalid
+                bs = item.video.bookmark_seconds
+                dur = item.video.duration_seconds
+                if bs <> invalid and dur <> invalid and dur > 0 and bs > 0
+                    bw = Int(bs * m.thumbW / dur)
+                end if
+            end if
+            child.addFields({bookmarkWidth: bw})
+            m.videoGrid.content.appendChild(child)
+        end for
+
+        m.loadingLabel.visible = false
+        m.videoGrid.setFocus(true)
+    end sub
+
+    ' -------------------------------------------------------------------------
+    ' Selection
+    ' -------------------------------------------------------------------------
+
+    sub onSubCollectionSelected()
+        index = m.subGrid.itemSelected
+        if index < 0 or index >= m.subCollections.count() then return
+        subColl = m.subCollections[index]
+        m.top.getScene().navigateRequest = {
+            screen: "HomeMovieCollectionScreen",
+            params: {collectionId: subColl.id, collectionName: subColl.name}
+        }
+    end sub
+
+    sub onVideoSelected()
+        index = m.videoGrid.itemSelected
+        if index < 0 or index >= m.items.count() then return
+        item = m.items[index]
+
+        bookmarkSec = 0
+        durationSec = 0
+        if item.video <> invalid
+            if item.video.bookmark_seconds <> invalid then bookmarkSec = item.video.bookmark_seconds
+            if item.video.duration_seconds <> invalid then durationSec = item.video.duration_seconds
+        end if
+
+        m.top.getScene().navigateRequest = {
+            screen: "VideoPlayerScreen",
+            params: {
+                itemId: item.id,
+                itemTitle: item.title,
+                bookmarkSeconds: bookmarkSec,
+                durationSeconds: durationSec,
+                collectionType: "video:home_movie"
+            }
+        }
+    end sub
+
+    sub onVideoFocused()
+        index = m.videoGrid.itemFocused
+        if not m.loadingMore and m.hasMore and index >= m.items.count() - 8
+            m.page = m.page + 1
+            loadVideoPage(m.top.collectionId, m.page)
+        end if
+    end sub
+
+    ' -------------------------------------------------------------------------
+    ' Key: move focus between sub-collections and video grid
+    ' -------------------------------------------------------------------------
+
+    function onKeyEvent(key as string, press as boolean) as boolean
+        if not press then return false
+        if key = "up" and m.videoGrid.isInFocusChain()
+            if m.subRow.visible and m.videoGrid.itemFocused < m.videoGrid.numColumns
+                m.subGrid.setFocus(true)
+                return true
+            end if
+        else if key = "down" and m.subGrid.isInFocusChain()
+            m.videoGrid.setFocus(true)
+            return true
+        end if
+        return false
+    end function
+  ]]>
+  </script>
+
+  <children>
+    <Rectangle color="0x0f0f0fCC" width="1280" height="56"/>
+    <Label
+        id="headerLabel"
+        translation="[30, 0]"
+        width="1220" height="56"
+        vertAlign="center"
+        font="font:LargeSystemFont"
+        color="0xFFFFFFFF"/>
+
+    <!-- Sub-collections row -->
+    <Group id="subCollectionsRow" translation="[0, 58]" visible="false">
+        <Label
+            text="Folders"
+            translation="[30, 0]"
+            width="300" height="28"
+            font="font:SmallSystemFont"
+            color="0xAAAAAAAA"/>
+        <MarkupGrid
+            id="subCollectionsGrid"
+            translation="[30, 30]"
+            width="1220" height="160"
+            numColumns="8"
+            itemSize="[140, 154]"
+            itemSpacing="[10, 0]"
+            itemComponentName="GridItemRenderer"
+            numRows="1"
+            drawFocusFeedback="false"/>
+    </Group>
+
+    <Label
+        id="loadingLabel"
+        translation="[0, 300]"
+        width="1280" height="60"
+        horizAlign="center"
+        vertAlign="center"
+        font="font:MediumSystemFont"
+        color="0xAAAAAAAA"
+        text="Loading..."/>
+
+    <!-- Video grid — starts below sub-collections row -->
+    <MarkupGrid
+        id="videosGrid"
+        translation="[30, 260]"
+        width="1220" height="430"
+        numColumns="4"
+        itemSize="[280, 168]"
+        itemSpacing="[20, 20]"
+        itemComponentName="VideoGridItemRenderer"
+        drawFocusFeedback="false"/>
+  </children>
+
+</component>

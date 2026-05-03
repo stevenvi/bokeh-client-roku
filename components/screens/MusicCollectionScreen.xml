@@ -1,0 +1,140 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Music collection screen: grid of artists.
+  GET /api/v1/collections/{id}/artists → artist list.
+
+  Interface fields:
+    collectionId   - integer
+    collectionName - string
+-->
+<component name="MusicCollectionScreen" extends="Group">
+
+  <interface>
+    <field id="collectionId"   type="integer" value="0"/>
+    <field id="collectionName" type="string"  value=""/>
+  </interface>
+
+  <script type="text/brightscript">
+  <![CDATA[
+    sub init()
+        m.grid        = m.top.findNode("artistsGrid")
+        m.headerLabel = m.top.findNode("headerLabel")
+        m.loadingLabel = m.top.findNode("loadingLabel")
+
+        m.grid.observeField("itemSelected", "onArtistSelected")
+        m.grid.observeField("itemFocused",  "onArtistFocused")
+
+        m.artists     = []
+        m.page        = 1
+        m.hasMore     = true
+        m.loadingMore = false
+
+        m.top.observeField("collectionId", "onCollectionIdSet")
+    end sub
+
+    sub onCollectionIdSet()
+        id = m.top.collectionId
+        if id = 0 then return
+        m.headerLabel.text = m.top.collectionName
+        loadPage(1)
+    end sub
+
+    sub loadPage(page as integer)
+        m.loadingMore = true
+        url = m.global.serverUrl + "/api/v1/collections/" + m.top.collectionId.ToStr() + "/artists?page=" + page.ToStr() + "&page_size=50"
+        task = CreateObject("roSGNode", "ApiTask")
+        task.method = "GET"
+        task.url = url
+        task.accessToken = m.global.accessToken
+        task.requestId = "artists_" + page.ToStr()
+        task.observeField("result", "onArtistsResult")
+        task.control = "RUN"
+        m.loadTask = task
+    end sub
+
+    sub onArtistsResult(event as object)
+        m.loadingMore = false
+        result = event.getData()
+        if not result.success or result.json = invalid then return
+
+        data = result.json
+        newArtists = data.artists
+        if newArtists = invalid or type(newArtists) <> "roArray" then return
+
+        totalCount = data.total_count
+        m.hasMore = (m.artists.count() + newArtists.count() < totalCount)
+        m.page = data.page
+
+        if m.grid.content = invalid
+            m.grid.content = CreateObject("roSGNode", "ContentNode")
+        end if
+
+        for each artist in newArtists
+            m.artists.push(artist)
+            child = CreateObject("roSGNode", "ContentNode")
+            child.title = artist.name
+            imgUrl = m.global.serverUrl + "/images/artists/" + artist.id.ToStr() + "/cover"
+            child.HDPosterUrl = imgUrl + "?access_token=" + m.global.accessToken + "&format=webp"
+            m.grid.content.appendChild(child)
+        end for
+
+        m.loadingLabel.visible = false
+        m.grid.setFocus(true)
+    end sub
+
+    sub onArtistSelected()
+        index = m.grid.itemSelected
+        if index < 0 or index >= m.artists.count() then return
+        artist = m.artists[index]
+        m.top.getScene().navigateRequest = {
+            screen: "ArtistScreen",
+            params: {
+                collectionId: m.top.collectionId,
+                artistId: artist.id,
+                artistName: artist.name
+            }
+        }
+    end sub
+
+    sub onArtistFocused()
+        index = m.grid.itemFocused
+        if not m.loadingMore and m.hasMore and index >= m.artists.count() - 8
+            m.page = m.page + 1
+            loadPage(m.page)
+        end if
+    end sub
+  ]]>
+  </script>
+
+  <children>
+    <Rectangle color="0x0f0f0fCC" width="1280" height="56"/>
+    <Label
+        id="headerLabel"
+        translation="[30, 0]"
+        width="1220" height="56"
+        vertAlign="center"
+        font="font:LargeSystemFont"
+        color="0xFFFFFFFF"/>
+
+    <Label
+        id="loadingLabel"
+        translation="[0, 200]"
+        width="1280" height="60"
+        horizAlign="center"
+        vertAlign="center"
+        font="font:MediumSystemFont"
+        color="0xAAAAAAAA"
+        text="Loading..."/>
+
+    <MarkupGrid
+        id="artistsGrid"
+        translation="[30, 68]"
+        width="1220" height="582"
+        numColumns="5"
+        itemSize="[220, 270]"
+        itemSpacing="[20, 20]"
+        itemComponentName="GridItemRenderer"
+        drawFocusFeedback="false"/>
+  </children>
+
+</component>

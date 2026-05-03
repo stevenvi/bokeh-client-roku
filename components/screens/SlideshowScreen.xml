@@ -1,0 +1,310 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Full-screen photo slideshow.
+  Two Poster nodes swap with a slide animation for smooth transitions.
+  Auto-advances every 5 seconds when playing (starts paused).
+
+  Interface fields (set by MainScene when pushing):
+    collectionId    - integer — used for loading more pages
+    startIndex      - integer — which item in preloadedItems to start at
+    startItemId     - integer — item ID of the starting photo
+    preloadedItems  - array   — slideshow items already loaded by PhotoCollectionScreen
+    nextCursor      - string  — pagination cursor for loading further items
+-->
+<component name="SlideshowScreen" extends="Group">
+
+  <interface>
+    <field id="collectionId"   type="integer" value="0"/>
+    <field id="startIndex"     type="integer" value="0"/>
+    <field id="startItemId"    type="integer" value="0"/>
+    <field id="preloadedItems" type="array"   value="[]"/>
+    <field id="nextCursor"     type="string"  value=""/>
+  </interface>
+
+  <script type="text/brightscript">
+  <![CDATA[
+    sub init()
+        m.posterA    = m.top.findNode("posterA")
+        m.posterB    = m.top.findNode("posterB")
+        m.slideAnim  = m.top.findNode("slideAnim")
+        m.animA      = m.top.findNode("animA")
+        m.animB      = m.top.findNode("animB")
+        m.osd        = m.top.findNode("osd")
+        m.spinner    = m.top.findNode("spinner")
+
+        m.slideAnim.observeField("state", "onAnimationStateChanged")
+
+        ' Timer for auto-advance
+        m.timer = m.top.findNode("slideTimer")
+        m.timer.observeField("fire", "onTimerFired")
+
+        m.items        = []
+        m.currentIndex = 0
+        m.autoPlay     = false
+        m.isAnimating  = false
+        m.nextCursor   = ""
+        m.loadingMore  = false
+        m.direction    = "right"  ' last navigation direction
+
+        m.top.observeField("preloadedItems", "onPreloadedItemsSet")
+    end sub
+
+    sub onPreloadedItemsSet()
+        items = m.top.preloadedItems
+        if items = invalid or items.count() = 0 then return
+
+        m.items      = items
+        m.nextCursor = m.top.nextCursor
+        if m.nextCursor = invalid then m.nextCursor = ""
+
+        ' Start at the requested item
+        startIdx = m.top.startIndex
+        if startIdx < 0 or startIdx >= m.items.count() then startIdx = 0
+        m.currentIndex = startIdx
+
+        showCurrentItem()
+        prefetchNext()
+    end sub
+
+    ' -------------------------------------------------------------------------
+    ' Image URL helpers
+    ' -------------------------------------------------------------------------
+
+    function variantFor(item as object) as string
+        w = item.width_px
+        h = item.height_px
+        if w = invalid or w = 0 then return "small"
+        if h = invalid or h = 0 then return "small"
+        if h > w then return "small"    ' portrait → 1280px long edge
+        return "preview"                 ' landscape → 1920px long edge
+    end function
+
+    function imageUrl(item as object) as string
+        variant = variantFor(item)
+        return m.global.serverUrl + "/images/" + item.id.ToStr() + "/" + variant + "?access_token=" + m.global.accessToken + "&format=webp"
+    end function
+
+    ' -------------------------------------------------------------------------
+    ' Display
+    ' -------------------------------------------------------------------------
+
+    sub showCurrentItem()
+        if m.items.count() = 0 then return
+        item = m.items[m.currentIndex]
+        m.posterA.uri = imageUrl(item)
+        m.posterA.translation = [0, 0]
+        m.posterB.translation = [1280, 0]
+    end sub
+
+    sub prefetchNext()
+        ' Load the next image into posterB (off-screen) so it is ready
+        nextIdx = m.currentIndex + 1
+        if nextIdx >= m.items.count() then return
+        nextItem = m.items[nextIdx]
+        m.posterB.uri = imageUrl(nextItem)
+    end sub
+
+    ' -------------------------------------------------------------------------
+    ' Navigation
+    ' -------------------------------------------------------------------------
+
+    sub navigateRight()
+        if m.isAnimating then return
+        nextIdx = m.currentIndex + 1
+        if nextIdx >= m.items.count()
+            ' Wrap or stop
+            if m.nextCursor <> "" then loadMoreItems()
+            return
+        end if
+        m.direction = "right"
+        ' posterB should already be pre-fetched; set URI in case it wasn't
+        m.posterB.uri = imageUrl(m.items[nextIdx])
+        m.posterB.translation = [1280, 0]
+        slideToNext()
+    end sub
+
+    sub navigateLeft()
+        if m.isAnimating then return
+        if m.currentIndex = 0 then return
+        m.direction = "left"
+        prevItem = m.items[m.currentIndex - 1]
+        m.posterB.uri = imageUrl(prevItem)
+        m.posterB.translation = [-1280, 0]
+        slideToNext()
+    end sub
+
+    sub slideToNext()
+        m.isAnimating = true
+        m.spinner.visible = false
+
+        if m.direction = "right"
+            ' posterA slides left, posterB slides in from right
+            m.animA.key = [0.0, 1.0]
+            m.animA.keyValue = [[0, 0], [-1280, 0]]
+            m.animB.key = [0.0, 1.0]
+            m.animB.keyValue = [[1280, 0], [0, 0]]
+        else
+            ' posterA slides right, posterB slides in from left
+            m.animA.key = [0.0, 1.0]
+            m.animA.keyValue = [[0, 0], [1280, 0]]
+            m.animB.key = [0.0, 1.0]
+            m.animB.keyValue = [[-1280, 0], [0, 0]]
+        end if
+
+        m.slideAnim.control = "start"
+    end sub
+
+    sub onAnimationStateChanged()
+        if m.slideAnim.state = "stopped"
+            m.isAnimating = false
+
+            ' Commit: posterB is now the visible image
+            if m.direction = "right"
+                m.currentIndex = m.currentIndex + 1
+            else
+                m.currentIndex = m.currentIndex - 1
+            end if
+
+            ' Swap: posterA becomes the current image, posterB becomes the buffer
+            currentUri = m.posterB.uri
+            m.posterA.uri = currentUri
+            m.posterA.translation = [0, 0]
+            m.posterB.uri = ""
+            m.posterB.translation = [1280, 0]
+
+            ' Pre-fetch next
+            prefetchNext()
+
+            ' Reset auto-advance timer
+            if m.autoPlay
+                m.timer.control = "stop"
+                m.timer.control = "start"
+            end if
+
+            ' Load more items if approaching end
+            if not m.loadingMore and m.nextCursor <> "" and m.currentIndex >= m.items.count() - 5
+                loadMoreItems()
+            end if
+        end if
+    end sub
+
+    ' -------------------------------------------------------------------------
+    ' Pagination
+    ' -------------------------------------------------------------------------
+
+    sub loadMoreItems()
+        if m.loadingMore or m.nextCursor = "" then return
+        m.loadingMore = true
+        url = m.global.serverUrl + "/api/v1/collections/" + m.top.collectionId.ToStr() + "/slideshow?page_size=50&cursor=" + m.nextCursor
+        task = CreateObject("roSGNode", "ApiTask")
+        task.method = "GET"
+        task.url = url
+        task.accessToken = m.global.accessToken
+        task.requestId = "slideshow_more"
+        task.observeField("result", "onMoreItemsResult")
+        task.control = "RUN"
+        m.moreTask = task
+    end sub
+
+    sub onMoreItemsResult(event as object)
+        m.loadingMore = false
+        result = event.getData()
+        if not result.success or result.json = invalid then return
+        data = result.json
+        newItems = data.items
+        if newItems = invalid then return
+        m.nextCursor = data.next_cursor
+        if m.nextCursor = invalid then m.nextCursor = ""
+        for each item in newItems
+            m.items.push(item)
+        end for
+    end sub
+
+    ' -------------------------------------------------------------------------
+    ' Auto-advance timer
+    ' -------------------------------------------------------------------------
+
+    sub onTimerFired()
+        if m.autoPlay and not m.isAnimating
+            navigateRight()
+        end if
+    end sub
+
+    sub toggleAutoPlay()
+        m.autoPlay = not m.autoPlay
+        if m.autoPlay
+            m.timer.control = "start"
+            m.osd.message = "Playing"
+        else
+            m.timer.control = "stop"
+            m.osd.message = "Paused"
+        end if
+    end sub
+
+    ' -------------------------------------------------------------------------
+    ' Key events
+    ' -------------------------------------------------------------------------
+
+    function onKeyEvent(key as string, press as boolean) as boolean
+        if not press then return false
+
+        if key = "left"
+            navigateLeft()
+            if m.autoPlay
+                m.timer.control = "stop"
+                m.timer.control = "start"
+            end if
+            return true
+        else if key = "right"
+            navigateRight()
+            if m.autoPlay
+                m.timer.control = "stop"
+                m.timer.control = "start"
+            end if
+            return true
+        else if key = "OK"
+            toggleAutoPlay()
+            return true
+        else if key = "back"
+            m.timer.control = "stop"
+            m.top.getScene().backRequest = true
+            return true
+        end if
+
+        return false
+    end function
+  ]]>
+  </script>
+
+  <children>
+    <!-- Two poster nodes for slide animation -->
+    <Poster
+        id="posterA"
+        width="1280" height="720"
+        translation="[0, 0]"
+        loadDisplayMode="scaleToFit"/>
+    <Poster
+        id="posterB"
+        width="1280" height="720"
+        translation="[1280, 0]"
+        loadDisplayMode="scaleToFit"/>
+
+    <!-- Slide animation -->
+    <Animation id="slideAnim" duration="0.35" easeFunction="outCubic" repeat="false">
+      <Vector2DFieldInterpolator id="animA" fieldToInterp="posterA.translation"
+          key="[0.0, 1.0]" keyValue="[[0,0],[0,0]]"/>
+      <Vector2DFieldInterpolator id="animB" fieldToInterp="posterB.translation"
+          key="[0.0, 1.0]" keyValue="[[1280,0],[0,0]]"/>
+    </Animation>
+
+    <!-- Loading spinner -->
+    <BusySpinner id="spinner" translation="[606, 336]" visible="false"/>
+
+    <!-- OSD notification (pause/play) -->
+    <OsdNotification id="osd"/>
+
+    <!-- 5-second auto-advance timer -->
+    <Timer id="slideTimer" duration="5" repeat="true"/>
+  </children>
+
+</component>

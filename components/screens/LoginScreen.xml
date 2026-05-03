@@ -1,0 +1,295 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Login screen: username + password form.
+  POST /api/v1/auth/login → stores JWT tokens in m.global and Registry.
+  Navigates to HomeScreen on success.
+  Username is persisted to Registry. Password is never saved.
+-->
+<component name="LoginScreen" extends="Group">
+
+  <script type="text/brightscript">
+  <![CDATA[
+    sub init()
+        m.usernameBg      = m.top.findNode("usernameBg")
+        m.usernameDisplay = m.top.findNode("usernameDisplay")
+        m.passwordBg      = m.top.findNode("passwordBg")
+        m.passwordDisplay = m.top.findNode("passwordDisplay")
+        m.statusLabel     = m.top.findNode("statusLabel")
+        m.signInBg        = m.top.findNode("signInBg")
+
+        ' Pre-fill username from registry (loaded into global by main.brs)
+        if m.global.username <> "" and m.global.username <> invalid
+            m.username = m.global.username
+            m.usernameDisplay.text = m.username
+        else
+            m.username = ""
+        end if
+        m.password = ""
+
+        m.focusSlot = "username"
+        setSlotFocused("username")
+        m.top.setFocus(true)
+    end sub
+
+    function onKeyEvent(key as string, press as boolean) as boolean
+        if not press then return false
+
+        if key = "down"
+            if m.focusSlot = "username"
+                setSlotFocused("password")
+                return true
+            else if m.focusSlot = "password"
+                setSlotFocused("button")
+                return true
+            end if
+        else if key = "up"
+            if m.focusSlot = "button"
+                setSlotFocused("password")
+                return true
+            else if m.focusSlot = "password"
+                setSlotFocused("username")
+                return true
+            end if
+        else if key = "OK"
+            if m.focusSlot = "username"
+                openKeyboard("username")
+                return true
+            else if m.focusSlot = "password"
+                openKeyboard("password")
+                return true
+            else if m.focusSlot = "button"
+                doLogin()
+                return true
+            end if
+        end if
+        return false
+    end function
+
+    sub setSlotFocused(slot as string)
+        m.focusSlot = slot
+        m.usernameBg.color = "0x333333FF"
+        m.passwordBg.color = "0x333333FF"
+        m.signInBg.color = "0x2a2a2aDD"
+        if slot = "username"
+            m.usernameBg.color = "0x4f8ef7FF"
+        else if slot = "password"
+            m.passwordBg.color = "0x4f8ef7FF"
+        else if slot = "button"
+            m.signInBg.color = "0x4f8ef7FF"
+        end if
+    end sub
+
+    sub openKeyboard(field as string)
+        keyboard = CreateObject("roSGNode", "StandardKeyboardDialog")
+        keyboard.buttons = ["OK", "Cancel"]
+        if field = "username"
+            keyboard.title = "Username"
+            keyboard.text = m.username
+        else
+            keyboard.title = "Password"
+            keyboard.text = ""
+        end if
+        m.keyboardField = field
+        m.keyboard = keyboard
+        keyboard.observeField("buttonSelected", "onKeyboardButton")
+        m.top.getScene().dialog = keyboard
+    end sub
+
+    sub onKeyboardButton()
+        btn = m.keyboard.buttonSelected
+        entered = m.keyboard.text
+        field = m.keyboardField
+        m.top.getScene().dialog = invalid
+        m.keyboard = invalid
+        if btn = 0
+            if field = "username"
+                m.username = entered
+                m.usernameDisplay.text = m.username
+            else
+                m.password = entered
+                stars = ""
+                for i = 1 to m.password.Len()
+                    stars = stars + "*"
+                end for
+                m.passwordDisplay.text = stars
+            end if
+        end if
+        m.top.setFocus(true)
+    end sub
+
+    sub doLogin()
+        if m.username = "" or m.username = invalid
+            showStatus("Please enter your username.", true)
+            return
+        end if
+        if m.password = "" or m.password = invalid
+            showStatus("Please enter your password.", true)
+            return
+        end if
+
+        showStatus("Signing in...", false)
+
+        di = CreateObject("roDeviceInfo")
+        deviceName = "Roku " + di.GetModelDisplayName()
+
+        body = FormatJson({
+            provider: "local",
+            device_uuid: m.global.deviceUuid,
+            device_name: deviceName,
+            credentials: {
+                username: m.username,
+                password: m.password
+            }
+        })
+
+        task = CreateObject("roSGNode", "ApiTask")
+        task.method = "POST"
+        task.url = m.global.serverUrl + "/api/v1/auth/login"
+        task.body = body
+        task.requestId = "login"
+        task.observeField("result", "onLoginResult")
+        task.control = "RUN"
+        m.loginTask = task
+    end sub
+
+    sub onLoginResult(event as object)
+        result = event.getData()
+
+        if result.success and result.json <> invalid
+            data = result.json
+            storeTokens(data)
+
+            ' Save username — never save password
+            m.global.username = m.username
+            reg = CreateObject("roRegistrySection", "auth")
+            reg.Write("username", m.username)
+            reg.Flush()
+
+            m.top.getScene().navigateRequest = {screen: "HomeScreen", params: {}}
+        else if result.statusCode = 401 or result.statusCode = 403
+            showStatus("Invalid username or password.", true)
+        else
+            showStatus("Sign in failed: " + result.error, true)
+        end if
+    end sub
+
+    sub storeTokens(data as object)
+        accessToken  = data.access_token
+        refreshToken = data.refresh_token
+        expiresIn    = data.access_token_expires_in
+
+        m.global.accessToken    = accessToken
+        m.global.refreshToken   = refreshToken
+        m.global.tokenExpiresIn = expiresIn
+
+        dt = CreateObject("roDateTime")
+        dt.Mark()
+        issuedAt = dt.AsSeconds()
+        m.global.tokenIssuedAt = issuedAt
+
+        reg = CreateObject("roRegistrySection", "auth")
+        reg.Write("accessToken",    accessToken)
+        reg.Write("refreshToken",   refreshToken)
+        reg.Write("tokenExpiresIn", expiresIn.ToStr())
+        reg.Write("tokenIssuedAt",  issuedAt.ToStr())
+        reg.Flush()
+
+        timerNode = m.top.getScene().findNode("refreshTimer")
+        if timerNode <> invalid
+            timerNode.control = "stop"
+            refreshDuration = Int(expiresIn * 2 / 3)
+            if refreshDuration < 30 then refreshDuration = 30
+            timerNode.duration = refreshDuration
+            timerNode.control = "start"
+        end if
+    end sub
+
+    sub showStatus(msg as string, isError as boolean)
+        m.statusLabel.text = msg
+        m.statusLabel.visible = true
+        if isError
+            m.statusLabel.color = "0xFF5555FF"
+        else
+            m.statusLabel.color = "0xAAAAAAAA"
+        end if
+    end sub
+  ]]>
+  </script>
+
+  <children>
+    <!-- Card background -->
+    <Rectangle color="0x111111CC" width="640" height="400" translation="[320, 160]"/>
+
+    <!-- Title -->
+    <Label
+        text="Sign In"
+        translation="[320, 178]"
+        width="640" height="50"
+        horizAlign="center"
+        font="font:LargeSystemFont"
+        color="0xFFFFFFFF"/>
+
+    <!-- Username -->
+    <Label
+        text="Username"
+        translation="[340, 238]"
+        width="600" height="28"
+        font="font:SmallSystemFont"
+        color="0xAAAAAAAA"/>
+    <Rectangle
+        id="usernameBg"
+        color="0x333333FF"
+        width="600" height="48"
+        translation="[340, 268]"/>
+    <Label
+        id="usernameDisplay"
+        translation="[352, 268]"
+        width="576" height="48"
+        vertAlign="center"
+        font="font:SmallSystemFont"
+        color="0xFFFFFFFF"/>
+
+    <!-- Password -->
+    <Label
+        text="Password"
+        translation="[340, 326]"
+        width="600" height="28"
+        font="font:SmallSystemFont"
+        color="0xAAAAAAAA"/>
+    <Rectangle
+        id="passwordBg"
+        color="0x333333FF"
+        width="600" height="48"
+        translation="[340, 356]"/>
+    <Label
+        id="passwordDisplay"
+        translation="[352, 356]"
+        width="576" height="48"
+        vertAlign="center"
+        font="font:SmallSystemFont"
+        color="0xFFFFFFFF"/>
+
+    <!-- Status label -->
+    <Label
+        id="statusLabel"
+        translation="[340, 412]"
+        width="600" height="36"
+        font="font:SmallSystemFont"
+        color="0xAAAAAAAA"
+        visible="false"
+        wrap="true"/>
+
+    <!-- Sign In button -->
+    <Rectangle id="signInBg" color="0x2a2a2aDD" width="200" height="48"
+        translation="[540, 456]"/>
+    <Label
+        text="Sign In"
+        translation="[540, 456]"
+        width="200" height="48"
+        horizAlign="center"
+        vertAlign="center"
+        font="font:MediumSystemFont"
+        color="0xFFFFFFFF"/>
+  </children>
+
+</component>

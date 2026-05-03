@@ -1,0 +1,157 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Album detail screen: album art (left) + track list (right).
+  GET /api/v1/collections/{collectionId}/albums/{albumId}/tracks
+
+  Selecting a track writes to m.global.musicPlayerState with the full
+  album queue starting at the selected track index. MusicPlayerBar picks
+  this up and begins playback.
+
+  Interface fields:
+    collectionId - integer
+    albumId      - integer
+    albumName    - string
+-->
+<component name="AlbumDetailScreen" extends="Group">
+
+  <interface>
+    <field id="collectionId" type="integer" value="0"/>
+    <field id="albumId"      type="integer" value="0"/>
+    <field id="albumName"    type="string"  value=""/>
+  </interface>
+
+  <script type="text/brightscript">
+  <![CDATA[
+    sub init()
+        m.albumArt    = m.top.findNode("albumArt")
+        m.trackList   = m.top.findNode("trackList")
+        m.headerLabel = m.top.findNode("headerLabel")
+        m.loadingLabel = m.top.findNode("loadingLabel")
+
+        m.trackList.observeField("itemSelected", "onTrackSelected")
+
+        m.tracks = []
+
+        m.top.observeField("albumId", "onAlbumIdSet")
+    end sub
+
+    sub onAlbumIdSet()
+        id = m.top.albumId
+        if id = 0 then return
+
+        m.headerLabel.text = m.top.albumName
+
+        ' Load album art directly (Poster handles the request)
+        imgUrl = m.global.serverUrl + "/images/albums/" + id.ToStr() + "/cover"
+        m.albumArt.uri = imgUrl + "?access_token=" + m.global.accessToken + "&format=webp"
+
+        loadTracks()
+    end sub
+
+    sub loadTracks()
+        url = m.global.serverUrl + "/api/v1/collections/" + m.top.collectionId.ToStr() + "/albums/" + m.top.albumId.ToStr() + "/tracks"
+        task = CreateObject("roSGNode", "ApiTask")
+        task.method = "GET"
+        task.url = url
+        task.accessToken = m.global.accessToken
+        task.requestId = "tracks"
+        task.observeField("result", "onTracksResult")
+        task.control = "RUN"
+        m.loadTask = task
+    end sub
+
+    sub onTracksResult(event as object)
+        result = event.getData()
+        if not result.success or result.json = invalid then return
+
+        data = result.json
+        tracks = data.tracks
+        if tracks = invalid or type(tracks) <> "roArray" then return
+
+        m.tracks = tracks
+
+        content = CreateObject("roSGNode", "ContentNode")
+        for each track in tracks
+            child = CreateObject("roSGNode", "ContentNode")
+
+            dur = track.duration_seconds
+            if dur = invalid then dur = 0
+            mins = Int(dur / 60)
+            secs = Int(dur) mod 60
+            secStr = secs.ToStr()
+            if secs < 10 then secStr = "0" + secStr
+            durStr = mins.ToStr() + ":" + secStr
+
+            trackNum = track.track_number
+            if trackNum = invalid then trackNum = 0
+            numStr = trackNum.ToStr()
+            if trackNum < 10 then numStr = " " + numStr
+
+            child.title = numStr + ".  " + track.title + "     " + durStr
+            content.appendChild(child)
+        end for
+        m.trackList.content = content
+
+        m.loadingLabel.visible = false
+        m.trackList.setFocus(true)
+    end sub
+
+    sub onTrackSelected()
+        index = m.trackList.itemSelected
+        if index < 0 or index >= m.tracks.count() then return
+
+        albumCoverUrl = "/images/albums/" + m.top.albumId.ToStr() + "/cover"
+
+        newState = {
+            action: "play",
+            queue: m.tracks,
+            queueIndex: index,
+            albumId: m.top.albumId,
+            albumName: m.top.albumName,
+            albumCoverUrl: albumCoverUrl
+        }
+        m.global.musicPlayerState = newState
+    end sub
+  ]]>
+  </script>
+
+  <children>
+    <Rectangle color="0x0f0f0fCC" width="1280" height="56"/>
+    <Label
+        id="headerLabel"
+        translation="[30, 0]"
+        width="1220" height="56"
+        vertAlign="center"
+        font="font:LargeSystemFont"
+        color="0xFFFFFFFF"/>
+
+    <!-- Album art — left panel -->
+    <Poster
+        id="albumArt"
+        translation="[30, 68]"
+        width="380" height="380"
+        loadDisplayMode="scaleToFit"/>
+
+    <Label
+        id="loadingLabel"
+        translation="[440, 300]"
+        width="800" height="60"
+        horizAlign="center"
+        vertAlign="center"
+        font="font:MediumSystemFont"
+        color="0xAAAAAAAA"
+        text="Loading..."/>
+
+    <!-- Track list — right panel -->
+    <LabelList
+        id="trackList"
+        translation="[440, 68]"
+        width="810" height="618"
+        itemSize="[810, 52]"
+        font="font:MediumSystemFont"
+        color="0xCCCCCCFF"
+        focusedColor="0xFFFFFFFF"
+        drawFocusFeedback="true"/>
+  </children>
+
+</component>

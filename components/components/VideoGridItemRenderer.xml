@@ -1,0 +1,106 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  MarkupGrid cell renderer for video items (movies / home movies).
+  Same as GridItemRenderer but adds a red bookmark progress bar
+  at the bottom of the thumbnail area.
+
+  Additional ContentNode fields:
+    bookmarkWidth  - pre-calculated integer pixel width of the red bar
+                     (0 means no bookmark → bar is hidden)
+-->
+<component name="VideoGridItemRenderer" extends="Group">
+
+  <interface>
+    <field id="itemContent" type="node"  onChange="onItemContentSet"/>
+    <field id="width"       type="float" value="216" onChange="onSizeChanged"/>
+    <field id="height"      type="float" value="140" onChange="onSizeChanged"/>
+  </interface>
+
+  <script type="text/brightscript">
+  <![CDATA[
+    sub init()
+        m.thumb        = m.top.findNode("thumb")
+        m.title        = m.top.findNode("title")
+        m.bookmarkBg   = m.top.findNode("bookmarkBg")
+        m.bookmarkFill = m.top.findNode("bookmarkFill")
+        updateLayout()
+    end sub
+
+    sub onSizeChanged()
+        updateLayout()
+    end sub
+
+    sub updateLayout()
+        w = m.top.width
+        h = m.top.height
+        labelH = 32
+        thumbH = h - labelH - 4
+
+        m.thumb.width  = w
+        m.thumb.height = thumbH
+        m.title.translation = [0, thumbH + 4]
+        m.title.width  = w
+        m.title.height = labelH
+
+        ' Bookmark bar sits at the very bottom of the thumbnail area
+        barY = thumbH - 5
+        m.bookmarkBg.width   = w
+        m.bookmarkBg.translation = [0, barY]
+        m.bookmarkFill.translation = [0, barY]
+    end sub
+
+    sub onItemContentSet()
+        content = m.top.itemContent
+        if content = invalid then return
+
+        m.thumb.uri  = content.HDPosterUrl
+        m.title.text = content.title
+
+        bw = content.bookmarkWidth
+        if bw = invalid then bw = 0
+        if bw > 0
+            m.bookmarkBg.visible   = true
+            m.bookmarkFill.visible = true
+            m.bookmarkFill.width   = bw
+        else
+            m.bookmarkBg.visible   = false
+            m.bookmarkFill.visible = false
+        end if
+    end sub
+  ]]>
+  </script>
+
+  <children>
+    <Poster
+        id="thumb"
+        width="216" height="104"
+        loadDisplayMode="scaleToZoom"/>
+
+    <Label
+        id="title"
+        translation="[0, 108]"
+        width="216" height="32"
+        horizAlign="center"
+        vertAlign="center"
+        color="0xFFFFFFFF"
+        font="font:SmallSystemFont"
+        wrap="false"/>
+
+    <!-- Bookmark progress track (gray background) -->
+    <Rectangle
+        id="bookmarkBg"
+        color="0x444444FF"
+        width="216" height="5"
+        translation="[0, 99]"
+        visible="false"/>
+
+    <!-- Bookmark progress fill (red) -->
+    <Rectangle
+        id="bookmarkFill"
+        color="0xE53935FF"
+        width="0" height="5"
+        translation="[0, 99]"
+        visible="false"/>
+  </children>
+
+</component>

@@ -1,0 +1,123 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Artist screen: grid of albums for one artist.
+  GET /api/v1/collections/{collectionId}/artists/{artistId}/albums
+
+  Interface fields:
+    collectionId - integer
+    artistId     - integer
+    artistName   - string
+-->
+<component name="ArtistScreen" extends="Group">
+
+  <interface>
+    <field id="collectionId" type="integer" value="0"/>
+    <field id="artistId"     type="integer" value="0"/>
+    <field id="artistName"   type="string"  value=""/>
+  </interface>
+
+  <script type="text/brightscript">
+  <![CDATA[
+    sub init()
+        m.grid        = m.top.findNode("albumsGrid")
+        m.headerLabel = m.top.findNode("headerLabel")
+        m.loadingLabel = m.top.findNode("loadingLabel")
+
+        m.grid.observeField("itemSelected", "onAlbumSelected")
+
+        m.albums = []
+
+        m.top.observeField("artistId", "onArtistIdSet")
+    end sub
+
+    sub onArtistIdSet()
+        id = m.top.artistId
+        if id = 0 then return
+        m.headerLabel.text = m.top.artistName
+        loadAlbums()
+    end sub
+
+    sub loadAlbums()
+        url = m.global.serverUrl + "/api/v1/collections/" + m.top.collectionId.ToStr() + "/artists/" + m.top.artistId.ToStr() + "/albums"
+        task = CreateObject("roSGNode", "ApiTask")
+        task.method = "GET"
+        task.url = url
+        task.accessToken = m.global.accessToken
+        task.requestId = "albums"
+        task.observeField("result", "onAlbumsResult")
+        task.control = "RUN"
+        m.loadTask = task
+    end sub
+
+    sub onAlbumsResult(event as object)
+        result = event.getData()
+        if not result.success or result.json = invalid then return
+
+        data = result.json
+        albums = data.albums
+        if albums = invalid or type(albums) <> "roArray" then return
+
+        m.albums = albums
+
+        content = CreateObject("roSGNode", "ContentNode")
+        for each album in albums
+            child = CreateObject("roSGNode", "ContentNode")
+            child.title = album.name
+            imgUrl = m.global.serverUrl + "/images/albums/" + album.album_id.ToStr() + "/cover"
+            child.HDPosterUrl = imgUrl + "?access_token=" + m.global.accessToken + "&format=webp"
+            content.appendChild(child)
+        end for
+        m.grid.content = content
+
+        m.loadingLabel.visible = false
+        m.grid.setFocus(true)
+    end sub
+
+    sub onAlbumSelected()
+        index = m.grid.itemSelected
+        if index < 0 or index >= m.albums.count() then return
+        album = m.albums[index]
+        m.top.getScene().navigateRequest = {
+            screen: "AlbumDetailScreen",
+            params: {
+                collectionId: m.top.collectionId,
+                albumId: album.album_id,
+                albumName: album.name
+            }
+        }
+    end sub
+  ]]>
+  </script>
+
+  <children>
+    <Rectangle color="0x0f0f0fCC" width="1280" height="56"/>
+    <Label
+        id="headerLabel"
+        translation="[30, 0]"
+        width="1220" height="56"
+        vertAlign="center"
+        font="font:LargeSystemFont"
+        color="0xFFFFFFFF"/>
+
+    <Label
+        id="loadingLabel"
+        translation="[0, 200]"
+        width="1280" height="60"
+        horizAlign="center"
+        vertAlign="center"
+        font="font:MediumSystemFont"
+        color="0xAAAAAAAA"
+        text="Loading..."/>
+
+    <MarkupGrid
+        id="albumsGrid"
+        translation="[30, 68]"
+        width="1220" height="618"
+        numColumns="5"
+        itemSize="[220, 270]"
+        itemSpacing="[20, 20]"
+        itemComponentName="GridItemRenderer"
+        drawFocusFeedback="false"/>
+  </children>
+
+</component>

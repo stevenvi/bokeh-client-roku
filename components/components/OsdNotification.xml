@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Brief on-screen notification: appears centered, fades out after ~2 seconds.
+  Caller sets the `message` field to trigger display.
+
+  Usage:
+    m.osd = m.top.findNode("osd")
+    m.osd.message = "Paused"
+-->
+<component name="OsdNotification" extends="Group">
+
+  <interface>
+    <field id="message" type="string" onChange="onMessageChanged"/>
+  </interface>
+
+  <script type="text/brightscript">
+  <![CDATA[
+    sub init()
+        m.bg    = m.top.findNode("osdBg")
+        m.label = m.top.findNode("osdLabel")
+        m.anim  = m.top.findNode("osdAnim")
+        m.anim.observeField("state", "onAnimStateChanged")
+        m.top.visible = false
+    end sub
+
+    sub onMessageChanged()
+        msg = m.top.message
+        if msg = "" or msg = invalid then return
+
+        m.label.text = msg
+        m.top.visible = true
+        m.bg.opacity = 1.0
+        m.label.opacity = 1.0
+        m.anim.control = "stop"
+        m.anim.control = "start"
+    end sub
+
+    sub onAnimStateChanged()
+        if m.anim.state = "stopped"
+            m.top.visible = false
+        end if
+    end sub
+  ]]>
+  </script>
+
+  <children>
+    <!-- Centered at 1280×720: center x=440, center y=325, width=400, height=70 -->
+    <Rectangle
+        id="osdBg"
+        color="0x000000CC"
+        width="400" height="70"
+        translation="[440, 325]"
+       
+        opacity="1.0"/>
+
+    <Label
+        id="osdLabel"
+        translation="[440, 325]"
+        width="400" height="70"
+        horizAlign="center"
+        vertAlign="center"
+        font="font:MediumSystemFont"
+        color="0xFFFFFFFF"/>
+
+    <!-- Fade out both background and label -->
+    <Animation id="osdAnim" duration="2.0" easeFunction="linear" repeat="false">
+      <FloatFieldInterpolator
+          key="[0.0, 0.4, 1.0]"
+          keyValue="[1.0, 1.0, 0.0]"
+          fieldToInterp="osdBg.opacity"/>
+      <FloatFieldInterpolator
+          key="[0.0, 0.4, 1.0]"
+          keyValue="[1.0, 1.0, 0.0]"
+          fieldToInterp="osdLabel.opacity"/>
+    </Animation>
+  </children>
+
+</component>

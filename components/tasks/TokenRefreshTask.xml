@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Refreshes the access token using the stored refresh token.
+  POST /api/v1/auth/refresh with refresh_token in the request body.
+
+  Input fields:
+    serverUrl    - base URL of the Bokeh server
+    refreshToken - current refresh token
+    deviceUuid   - stable device UUID
+
+  Output field:
+    result - assocarray { success, accessToken, refreshToken, expiresIn, error }
+-->
+<component name="TokenRefreshTask" extends="Task">
+
+  <interface>
+    <field id="serverUrl"    type="string" value=""/>
+    <field id="refreshToken" type="string" value=""/>
+    <field id="deviceUuid"   type="string" value=""/>
+    <field id="result"       type="assocarray"/>
+  </interface>
+
+  <script type="text/brightscript">
+  <![CDATA[
+    sub init()
+        m.top.functionName = "execute"
+    end sub
+
+    sub execute()
+        http = CreateObject("roUrlTransfer")
+        http.SetUrl(m.top.serverUrl + "/api/v1/auth/refresh")
+        http.SetCertificatesFile("common:/certs/ca-bundle.crt")
+        http.InitClientCertificates()
+        http.AddHeader("Content-Type", "application/json")
+        http.AddHeader("Accept", "application/json")
+
+        port = CreateObject("roMessagePort")
+        http.SetMessagePort(port)
+
+        body = FormatJson({
+            refresh_token: m.top.refreshToken,
+            device_uuid: m.top.deviceUuid
+        })
+        http.AsyncPostFromString(body)
+
+        msg = wait(15000, port)
+
+        result = {
+            success: false,
+            accessToken: "",
+            refreshToken: "",
+            expiresIn: 900,
+            error: ""
+        }
+
+        if msg <> invalid and type(msg) = "roUrlEvent"
+            statusCode = msg.GetResponseCode()
+            if statusCode >= 200 and statusCode < 300
+                parsed = ParseJson(msg.GetString())
+                if parsed <> invalid and parsed.access_token <> invalid
+                    result.success = true
+                    result.accessToken = parsed.access_token
+                    result.refreshToken = parsed.refresh_token
+                    result.expiresIn = parsed.access_token_expires_in
+                else
+                    result.error = "Invalid response from server"
+                end if
+            else
+                result.error = "HTTP " + statusCode.ToStr()
+            end if
+        else
+            result.error = "Request timed out"
+        end if
+
+        m.top.result = result
+    end sub
+  ]]>
+  </script>
+
+</component>

@@ -1,0 +1,246 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Persistent music player bar — lives in MainScene at the bottom of the screen.
+  Owns the Audio node. Observes m.global.musicPlayerState for commands.
+
+  Actions read from musicPlayerState.action:
+    "play"  — load queue[queueIndex] and start playback
+    "pause" — pause
+    "next"  — advance queue
+    "prev"  — go back in queue
+    "stop"  — stop and hide
+
+  After processing any action the component writes action="" back to global
+  to prevent re-trigger.
+
+  MainScene controls visibility based on status and active screen type.
+-->
+<component name="MusicPlayerBar" extends="Group">
+
+  <script type="text/brightscript">
+  <![CDATA[
+    sub init()
+        m.albumArt    = m.top.findNode("albumArt")
+        m.trackLabel  = m.top.findNode("trackLabel")
+        m.artistLabel = m.top.findNode("artistLabel")
+        m.scrubFill   = m.top.findNode("scrubFill")
+        m.scrubTrack  = m.top.findNode("scrubTrack")
+
+        SCRUB_W = 400  ' width of the scrubber track
+        m.scrubWidth = SCRUB_W
+
+        ' Create the Audio node
+        m.audio = CreateObject("roSGNode", "Audio")
+        m.audio.observeField("state",    "onAudioState")
+        m.audio.observeField("position", "onAudioPosition")
+        m.top.appendChild(m.audio)
+
+        m.queue      = []
+        m.queueIndex = 0
+        m.duration   = 0
+
+        m.global.observeField("musicPlayerState", "onMusicPlayerStateChanged")
+    end sub
+
+    ' -------------------------------------------------------------------------
+    ' Global state observer
+    ' -------------------------------------------------------------------------
+
+    sub onMusicPlayerStateChanged()
+        state = m.global.musicPlayerState
+        action = state.action
+        if action = "" or action = invalid then return
+
+        if action = "play"
+            m.queue      = state.queue
+            m.queueIndex = state.queueIndex
+            if m.queue = invalid then m.queue = []
+            loadCurrentTrack()
+            ' Update album art
+            albumCoverUrl = state.albumCoverUrl
+            if albumCoverUrl <> "" and albumCoverUrl <> invalid
+                m.albumArt.uri = m.global.serverUrl + albumCoverUrl + "?access_token=" + m.global.accessToken + "&format=webp"
+            end if
+        else if action = "pause"
+            m.audio.control = "pause"
+        else if action = "resume"
+            m.audio.control = "play"
+        else if action = "next"
+            advanceTrack(1)
+        else if action = "prev"
+            advanceTrack(-1)
+        else if action = "stop"
+            m.audio.control = "stop"
+            updateStatus("stopped")
+        end if
+
+        ' Clear the action to prevent re-trigger
+        newState = m.global.musicPlayerState
+        newState.action = ""
+        m.global.musicPlayerState = newState
+    end sub
+
+    sub loadCurrentTrack()
+        if m.queue = invalid or m.queue.count() = 0 then return
+        if m.queueIndex < 0 or m.queueIndex >= m.queue.count() then return
+
+        track = m.queue[m.queueIndex]
+
+        ' Stop and reload
+        m.audio.control = "stop"
+
+        content = CreateObject("roSGNode", "ContentNode")
+        content.url = m.global.serverUrl + "/audio/" + track.id.ToStr() + "/stream"
+
+        ' Detect format from mime_type
+        mime = track.mime_type
+        if mime = invalid then mime = "audio/mpeg"
+        if InStr(mime, "flac") > 0
+            content.streamFormat = "flac"
+        else if InStr(mime, "aac") > 0 or InStr(mime, "m4a") > 0
+            content.streamFormat = "aac"
+        else
+            content.streamFormat = "mp3"
+        end if
+
+        headers = {}
+        headers["Authorization"] = "Bearer " + m.global.accessToken
+        m.audio.httpHeaders = headers
+        m.audio.content = content
+        m.audio.control = "play"
+
+        ' Update display
+        m.trackLabel.text  = track.title
+        artistName = track.artist_name
+        if artistName = invalid then artistName = ""
+        m.artistLabel.text = artistName
+
+        dur = track.duration_seconds
+        if dur = invalid then dur = 0
+        m.duration = dur
+
+        ' Update queue index in global state
+        newState = m.global.musicPlayerState
+        newState.queueIndex = m.queueIndex
+        newState.status = "playing"
+        newState.action = ""
+        m.global.musicPlayerState = newState
+    end sub
+
+    sub advanceTrack(delta as integer)
+        newIndex = m.queueIndex + delta
+        if newIndex < 0 or newIndex >= m.queue.count() then return
+        m.queueIndex = newIndex
+        loadCurrentTrack()
+    end sub
+
+    ' -------------------------------------------------------------------------
+    ' Audio node observers
+    ' -------------------------------------------------------------------------
+
+    sub onAudioState()
+        state = m.audio.state
+        if state = "finished"
+            ' Auto-advance to next track
+            nextIndex = m.queueIndex + 1
+            if nextIndex < m.queue.count()
+                m.queueIndex = nextIndex
+                loadCurrentTrack()
+            else
+                ' End of queue
+                updateStatus("stopped")
+            end if
+        else if state = "playing"
+            updateStatus("playing")
+        else if state = "paused"
+            updateStatus("paused")
+        else if state = "stopped"
+            updateStatus("stopped")
+        end if
+    end sub
+
+    sub onAudioPosition()
+        playPos = m.audio.position
+        if m.duration > 0
+            fillW = Int(playPos * m.scrubWidth / m.duration)
+            if fillW > m.scrubWidth then fillW = m.scrubWidth
+            m.scrubFill.width = fillW
+        end if
+    end sub
+
+    sub updateStatus(status as string)
+        newState = m.global.musicPlayerState
+        newState.status = status
+        newState.action = ""
+        m.global.musicPlayerState = newState
+    end sub
+
+    ' -------------------------------------------------------------------------
+    ' Remote media key forwarding from MainScene
+    ' -------------------------------------------------------------------------
+
+    function onKeyEvent(key as string, press as boolean) as boolean
+        if not press then return false
+        if key = "play"
+            s = m.audio.state
+            if s = "playing"
+                m.audio.control = "pause"
+                updateStatus("paused")
+            else
+                m.audio.control = "play"
+                updateStatus("playing")
+            end if
+            return true
+        else if key = "fwd"
+            advanceTrack(1)
+            return true
+        else if key = "rev"
+            advanceTrack(-1)
+            return true
+        end if
+        return false
+    end function
+  ]]>
+  </script>
+
+  <children>
+    <!-- Bar background -->
+    <Rectangle color="0x0f0f0fD9" width="1280" height="80"/>
+
+    <!-- Album art thumbnail -->
+    <Poster
+        id="albumArt"
+        width="64" height="64"
+        translation="[12, 8]"
+        loadDisplayMode="scaleToZoom"/>
+
+    <!-- Track info -->
+    <Label
+        id="trackLabel"
+        translation="[88, 10]"
+        width="500" height="32"
+        font="font:MediumSystemFont"
+        color="0xFFFFFFFF"
+        truncateOnDelimiter=" "/>
+    <Label
+        id="artistLabel"
+        translation="[88, 44]"
+        width="500" height="26"
+        font="font:SmallSystemFont"
+        color="0xAAAAAAAA"/>
+
+    <!-- Scrubber track -->
+    <Rectangle
+        id="scrubTrack"
+        color="0x444444FF"
+        width="400" height="4"
+        translation="[820, 38]"/>
+    <!-- Scrubber fill -->
+    <Rectangle
+        id="scrubFill"
+        color="0xE53935FF"
+        width="0" height="4"
+        translation="[820, 38]"/>
+  </children>
+
+</component>

@@ -1,0 +1,214 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  First-launch screen: user enters the server URL.
+  Pressing OK on the URL field opens a StandardKeyboardDialog.
+  Pings GET /api/v1/system/version to verify connectivity.
+  On success saves URL to Registry and navigates to LoginScreen.
+-->
+<component name="ServerSetupScreen" extends="Group">
+
+  <script type="text/brightscript">
+  <![CDATA[
+    sub init()
+        m.urlDisplay  = m.top.findNode("urlDisplay")
+        m.urlBox      = m.top.findNode("urlBox")
+        m.statusLabel = m.top.findNode("statusLabel")
+        m.connectBg   = m.top.findNode("connectBg")
+
+        if m.global.serverUrl <> "" and m.global.serverUrl <> invalid
+            m.serverUrl = m.global.serverUrl
+        else
+            m.serverUrl = "http://"
+        end if
+        m.urlDisplay.text = m.serverUrl
+
+        m.focusArea = "url"
+        setUrlFocused(true)
+        m.top.setFocus(true)
+    end sub
+
+    function onKeyEvent(key as string, press as boolean) as boolean
+        if not press then return false
+
+        if key = "down"
+            if m.focusArea = "url"
+                m.focusArea = "button"
+                setUrlFocused(false)
+                setButtonFocused(true)
+                return true
+            end if
+        else if key = "up"
+            if m.focusArea = "button"
+                m.focusArea = "url"
+                setButtonFocused(false)
+                setUrlFocused(true)
+                return true
+            end if
+        else if key = "OK"
+            if m.focusArea = "url"
+                openKeyboard()
+                return true
+            else if m.focusArea = "button"
+                doConnect()
+                return true
+            end if
+        end if
+        return false
+    end function
+
+    sub setUrlFocused(focused as boolean)
+        if focused
+            m.urlBox.color = "0x4f8ef7FF"
+        else
+            m.urlBox.color = "0x333333FF"
+        end if
+    end sub
+
+    sub setButtonFocused(focused as boolean)
+        if focused
+            m.connectBg.color = "0x4f8ef7FF"
+        else
+            m.connectBg.color = "0x2a2a2aDD"
+        end if
+    end sub
+
+    sub openKeyboard()
+        keyboard = CreateObject("roSGNode", "StandardKeyboardDialog")
+        keyboard.title = "Server Address"
+        keyboard.text = m.serverUrl
+        keyboard.buttons = ["Connect", "Cancel"]
+        keyboard.observeField("buttonSelected", "onKeyboardButton")
+        m.keyboard = keyboard
+        m.top.getScene().dialog = keyboard
+    end sub
+
+    sub onKeyboardButton()
+        btn = m.keyboard.buttonSelected
+        enteredUrl = m.keyboard.text
+        print "[ServerSetup] keyboard closed, btn=" + btn.ToStr() + " url=" + enteredUrl
+        m.top.getScene().dialog = invalid
+        m.keyboard = invalid
+        if btn = 0
+            m.serverUrl = enteredUrl
+            m.urlDisplay.text = m.serverUrl
+            doConnect()
+        end if
+        m.top.setFocus(true)
+    end sub
+
+    sub doConnect()
+        url = m.serverUrl
+        print "[ServerSetup] doConnect called, url=" + url.ToStr()
+        if url = "" or url = invalid or url = "http://"
+            showStatus("Please enter a server URL.", true)
+            return
+        end if
+
+        ' Strip trailing slashes
+        while url.right(1) = "/"
+            url = url.left(url.len() - 1)
+        end while
+
+        print "[ServerSetup] connecting to " + url + "/api/v1/system/version"
+        showStatus("Connecting...", false)
+        m.pendingUrl = url
+
+        task = CreateObject("roSGNode", "ApiTask")
+        task.method = "GET"
+        task.url = url + "/api/v1/system/version"
+        task.requestId = "version_check"
+        task.observeField("result", "onVersionResult")
+        task.control = "RUN"
+        m.pendingTask = task
+        print "[ServerSetup] task started"
+    end sub
+
+    sub onVersionResult(event as object)
+        result = event.getData()
+        print "[ServerSetup] onVersionResult fired, success=" + result.success.ToStr() + " status=" + result.statusCode.ToStr() + " error=" + result.error
+        if result.success
+            m.global.serverUrl = m.pendingUrl
+            reg = CreateObject("roRegistrySection", "auth")
+            reg.Write("serverUrl", m.pendingUrl)
+            reg.Flush()
+
+            m.top.getScene().navigateRequest = {screen: "LoginScreen", params: {}}
+        else
+            errMsg = result.error
+            if errMsg = "" or errMsg = invalid then errMsg = "Unknown error"
+            showStatus("Could not connect (" + errMsg + "). Check the address and try again.", true)
+        end if
+    end sub
+
+    sub showStatus(msg as string, isError as boolean)
+        m.statusLabel.text = msg
+        m.statusLabel.visible = true
+        if isError
+            m.statusLabel.color = "0xFF5555FF"
+        else
+            m.statusLabel.color = "0xAAAAAAAA"
+        end if
+    end sub
+  ]]>
+  </script>
+
+  <children>
+    <!-- Card background -->
+    <Rectangle color="0x111111CC" width="640" height="340" translation="[320, 190]"/>
+
+    <!-- Title -->
+    <Label
+        text="Bokeh"
+        translation="[320, 210]"
+        width="640" height="50"
+        horizAlign="center"
+        font="font:LargeSystemFont"
+        color="0xFFFFFFFF"/>
+
+    <Label
+        text="Enter your server address"
+        translation="[340, 268]"
+        width="600" height="30"
+        horizAlign="left"
+        font="font:SmallSystemFont"
+        color="0xAAAAAAAA"/>
+
+    <!-- URL field: press OK to open keyboard -->
+    <Rectangle
+        id="urlBox"
+        color="0x333333FF"
+        width="600" height="48"
+        translation="[340, 300]"/>
+    <Label
+        id="urlDisplay"
+        translation="[352, 300]"
+        width="576" height="48"
+        vertAlign="center"
+        font="font:SmallSystemFont"
+        color="0xFFFFFFFF"/>
+
+    <!-- Status / error message -->
+    <Label
+        id="statusLabel"
+        translation="[340, 358]"
+        width="600" height="40"
+        horizAlign="left"
+        font="font:SmallSystemFont"
+        color="0xAAAAAAAA"
+        visible="false"
+        wrap="true"/>
+
+    <!-- Connect button -->
+    <Rectangle id="connectBg" color="0x2a2a2aDD" width="200" height="48"
+        translation="[540, 406]"/>
+    <Label
+        text="Connect"
+        translation="[540, 406]"
+        width="200" height="48"
+        horizAlign="center"
+        vertAlign="center"
+        font="font:MediumSystemFont"
+        color="0xFFFFFFFF"/>
+  </children>
+
+</component>

@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Fire-and-forget bookmark save/clear.
+  Uses synchronous roUrlTransfer so the request completes before the task exits —
+  important for the "back from video" case where we need the save to land before
+  the screen is popped.
+
+  Input fields:
+    serverUrl   - base URL
+    accessToken - Bearer token
+    itemId      - media item ID (integer)
+    positionSec - playback position in seconds (only used for action="set")
+    action      - "set" | "clear"
+-->
+<component name="BookmarkTask" extends="Task">
+
+  <interface>
+    <field id="serverUrl"   type="string"  value=""/>
+    <field id="accessToken" type="string"  value=""/>
+    <field id="itemId"      type="integer" value="0"/>
+    <field id="positionSec" type="integer" value="0"/>
+    <field id="action"      type="string"  value="set"/>
+  </interface>
+
+  <script type="text/brightscript">
+  <![CDATA[
+    sub init()
+        m.top.functionName = "execute"
+    end sub
+
+    sub execute()
+        url = m.top.serverUrl + "/api/v1/media/" + m.top.itemId.ToStr() + "/bookmark"
+
+        http = CreateObject("roUrlTransfer")
+        http.SetUrl(url)
+        http.SetCertificatesFile("common:/certs/ca-bundle.crt")
+        http.InitClientCertificates()
+        http.AddHeader("Authorization", "Bearer " + m.top.accessToken)
+        http.AddHeader("Content-Type", "application/json")
+
+        if m.top.action = "clear"
+            http.SetRequest("DELETE")
+            http.GetToString()
+        else
+            http.SetRequest("PUT")
+            body = FormatJson({position_seconds: m.top.positionSec})
+            http.PostFromString(body)
+        end if
+        ' No result field — fire and forget
+    end sub
+  ]]>
+  </script>
+
+</component>

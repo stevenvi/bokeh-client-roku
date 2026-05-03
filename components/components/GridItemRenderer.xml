@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Standard MarkupGrid cell renderer: cover image + title label.
+
+  MarkupGrid sets the itemContent ContentNode field and the width/height
+  fields to match its itemSize. The renderer uses those dimensions to lay
+  out the Poster and Label proportionally.
+
+  Expected ContentNode fields:
+    HDPosterUrl  - full authenticated image URL (with ?access_token=...&format=webp)
+    title        - display name shown below the image
+-->
+<component name="GridItemRenderer" extends="Group">
+
+  <interface>
+    <field id="itemContent" type="node"  onChange="onItemContentSet"/>
+    <field id="width"       type="float" value="260" onChange="onSizeChanged"/>
+    <field id="height"      type="float" value="310" onChange="onSizeChanged"/>
+  </interface>
+
+  <script type="text/brightscript">
+  <![CDATA[
+    sub init()
+        m.thumb = m.top.findNode("thumb")
+        m.title = m.top.findNode("title")
+        m.focusRect = m.top.findNode("focusRect")
+        updateLayout()
+    end sub
+
+    sub onSizeChanged()
+        updateLayout()
+    end sub
+
+    sub updateLayout()
+        w = m.top.width
+        h = m.top.height
+        labelH = 46
+        thumbH = h - labelH - 4
+
+        m.thumb.width  = w
+        m.thumb.height = thumbH
+        m.title.translation = [0, thumbH + 4]
+        m.title.width  = w
+        m.title.height = labelH
+        m.focusRect.width  = w
+        m.focusRect.height = h
+    end sub
+
+    sub onItemContentSet()
+        content = m.top.itemContent
+        if content = invalid then return
+        m.thumb.uri   = content.HDPosterUrl
+        m.title.text  = content.title
+    end sub
+  ]]>
+  </script>
+
+  <children>
+    <!-- Focus border (visible when item is focused via MarkupGrid) -->
+    <Rectangle
+        id="focusRect"
+        color="0x4f8ef755"
+        width="260" height="310"
+        translation="[0, 0]"
+        visible="false"/>
+
+    <Poster
+        id="thumb"
+        width="260" height="264"
+        loadDisplayMode="scaleToZoom"/>
+
+    <Label
+        id="title"
+        translation="[0, 268]"
+        width="260" height="46"
+        horizAlign="center"
+        vertAlign="center"
+        color="0xFFFFFFFF"
+        font="font:SmallSystemFont"
+        wrap="true"
+        numLines="2"/>
+  </children>
+
+</component>

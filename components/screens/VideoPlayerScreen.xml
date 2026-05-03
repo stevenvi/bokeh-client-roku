@@ -1,0 +1,211 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Full-screen HLS video player with bookmark tracking.
+
+  On entry:
+    1. Stops any music playback
+    2. Starts HLS stream with Bearer auth via httpHeaders
+    3. Seeks to bookmark when playback starts
+    4. Saves bookmark every 15 seconds
+    5. Clears bookmark if < 300s remain (movies only)
+
+  On back:
+    Saves final bookmark position synchronously, then pops screen.
+
+  Interface fields:
+    itemId          - media item ID
+    itemTitle       - display title
+    bookmarkSeconds - stored position to resume from (0 = start)
+    durationSeconds - total duration (for bookmark-clear logic)
+    collectionType  - "video:movie" | "video:home_movie"
+-->
+<component name="VideoPlayerScreen" extends="Group">
+
+  <interface>
+    <field id="itemId"          type="integer" value="0"/>
+    <field id="itemTitle"       type="string"  value=""/>
+    <field id="bookmarkSeconds" type="integer" value="0"/>
+    <field id="durationSeconds" type="integer" value="0"/>
+    <field id="collectionType"  type="string"  value="video:movie"/>
+  </interface>
+
+  <script type="text/brightscript">
+  <![CDATA[
+    sub init()
+        m.video       = m.top.findNode("videoPlayer")
+        m.titleLabel  = m.top.findNode("titleLabel")
+        m.bookmarkTimer = m.top.findNode("bookmarkTimer")
+
+        m.bookmarkTimer.observeField("fire", "onBookmarkTimerFired")
+        m.video.observeField("state",     "onVideoStateChanged")
+        m.video.observeField("errorInfo", "onVideoError")
+
+        m.seeked       = false
+        m.triedFallback = false
+        m.saving       = false
+
+        ' Stop any music playback first
+        state = m.global.musicPlayerState
+        state.action = "stop"
+        m.global.musicPlayerState = state
+
+        m.top.observeField("itemId", "onItemIdSet")
+    end sub
+
+    sub onItemIdSet()
+        id = m.top.itemId
+        if id = 0 then return
+        m.titleLabel.text = m.top.itemTitle
+        startPlayback(id, false)
+    end sub
+
+    sub startPlayback(id as integer, useFallback as boolean)
+        ' Set auth headers — required for HLS manifest and segment requests
+        headers = {}
+        headers["Authorization"] = "Bearer " + m.global.accessToken
+        m.video.httpHeaders = headers
+
+        content = CreateObject("roSGNode", "ContentNode")
+        if useFallback
+            content.url = m.global.serverUrl + "/videos/" + id.ToStr() + "/live/manifest.m3u8"
+        else
+            content.url = m.global.serverUrl + "/videos/" + id.ToStr() + "/hls/manifest.m3u8"
+        end if
+        content.streamFormat = "hls"
+        content.SuggestedStreamingProtocol = "HLS"
+        m.video.content = content
+        m.video.setFocus(true)
+        m.video.control = "play"
+        m.seeked = false
+    end sub
+
+    sub onVideoStateChanged()
+        state = m.video.state
+        if state = "playing"
+            if not m.seeked
+                bs = m.top.bookmarkSeconds
+                if bs > 30
+                    m.video.seek = bs
+                end if
+                m.seeked = true
+            end if
+            m.bookmarkTimer.control = "start"
+        else if state = "finished"
+            m.bookmarkTimer.control = "stop"
+            clearBookmarkAndExit()
+        else if state = "stopped" or state = "error"
+            m.bookmarkTimer.control = "stop"
+        end if
+    end sub
+
+    sub onVideoError()
+        info = m.video.errorInfo
+        if info = invalid then return
+        if not m.triedFallback
+            m.triedFallback = true
+            m.video.control = "stop"
+            startPlayback(m.top.itemId, true)
+        end if
+    end sub
+
+    ' -------------------------------------------------------------------------
+    ' Bookmark logic
+    ' -------------------------------------------------------------------------
+
+    sub onBookmarkTimerFired()
+        playerPos = m.video.position
+        dur = m.top.durationSeconds
+        collType = m.top.collectionType
+
+        if collType = "video:movie" and dur > 0 and (dur - playerPos) < 300
+            ' Near end of a movie — consider it watched
+            clearBookmarkAndExit()
+        else
+            saveBookmark(Int(playerPos))
+        end if
+    end sub
+
+    sub saveBookmark(playerPos as integer)
+        task = CreateObject("roSGNode", "BookmarkTask")
+        task.serverUrl   = m.global.serverUrl
+        task.accessToken = m.global.accessToken
+        task.itemId      = m.top.itemId
+        task.positionSec = playerPos
+        task.action      = "set"
+        task.control     = "RUN"
+        m.bookmarkSaveTask = task
+    end sub
+
+    sub clearBookmarkAndExit()
+        m.bookmarkTimer.control = "stop"
+        m.video.control = "stop"
+
+        task = CreateObject("roSGNode", "BookmarkTask")
+        task.serverUrl   = m.global.serverUrl
+        task.accessToken = m.global.accessToken
+        task.itemId      = m.top.itemId
+        task.action      = "clear"
+        task.control     = "RUN"
+        m.clearTask = task
+
+        m.top.getScene().backRequest = true
+    end sub
+
+    ' -------------------------------------------------------------------------
+    ' Key events
+    ' -------------------------------------------------------------------------
+
+    function onKeyEvent(key as string, press as boolean) as boolean
+        if not press then return false
+
+        if key = "back"
+            saveLastPosition()
+            return true
+        end if
+        return false
+    end function
+
+    sub saveLastPosition()
+        m.bookmarkTimer.control = "stop"
+        playerPos = Int(m.video.position)
+        m.video.control = "stop"
+
+        ' Synchronous final bookmark save — blocking is acceptable here since we
+        ' are about to exit the screen and need the save to complete.
+        if playerPos > 5
+            http = CreateObject("roUrlTransfer")
+            http.SetUrl(m.global.serverUrl + "/api/v1/media/" + m.top.itemId.ToStr() + "/bookmark")
+            http.SetCertificatesFile("common:/certs/ca-bundle.crt")
+            http.InitClientCertificates()
+            http.AddHeader("Authorization", "Bearer " + m.global.accessToken)
+            http.AddHeader("Content-Type", "application/json")
+            http.SetRequest("PUT")
+            http.PostFromString(FormatJson({position_seconds: playerPos}))
+        end if
+
+        m.top.getScene().backRequest = true
+    end sub
+  ]]>
+  </script>
+
+  <children>
+    <Video
+        id="videoPlayer"
+        width="1280" height="720"
+        translation="[0, 0]"
+        enableUI="true"/>
+
+    <!-- Title overlay (shown briefly by the Video node's built-in UI) -->
+    <Label
+        id="titleLabel"
+        translation="[30, 640]"
+        width="800" height="50"
+        vertAlign="center"
+        font="font:MediumSystemFont"
+        color="0xFFFFFFFF"
+        visible="false"/>
+
+    <Timer id="bookmarkTimer" duration="15" repeat="true"/>
+  </children>
+
+</component>

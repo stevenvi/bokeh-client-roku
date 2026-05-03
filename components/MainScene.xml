@@ -1,0 +1,228 @@
+<?xml version="1.0" encoding="utf-8"?>
+<component name="MainScene" extends="Scene">
+
+  <interface>
+    <!-- Screens write to these fields to trigger navigation in MainScene -->
+    <field id="navigateRequest" type="assocarray" onChange="onNavigateRequest"/>
+    <field id="backRequest"     type="boolean"    onChange="onBackRequest"/>
+  </interface>
+
+  <script type="text/brightscript">
+  <![CDATA[
+    sub init()
+        m.navStack = []
+        m.navContainer = m.top.findNode("navContainer")
+        m.musicBar = m.top.findNode("musicBar")
+
+        ' Token refresh timer — fires at 2/3 of token lifetime
+        m.refreshTimer = m.top.findNode("refreshTimer")
+        m.refreshTimer.observeField("fire", "onRefreshTimerFired")
+
+        m.global.observeField("musicPlayerState", "onMusicPlayerStateChanged")
+
+        ' Decide which screen to show first
+        if m.global.serverUrl = "" or m.global.serverUrl = invalid
+            pushScreen("ServerSetupScreen", {})
+        else if m.global.accessToken = "" or m.global.accessToken = invalid or isTokenExpired()
+            pushScreen("LoginScreen", {})
+        else
+            startRefreshTimer()
+            pushScreen("HomeScreen", {})
+        end if
+    end sub
+
+    ' -------------------------------------------------------------------------
+    ' Token helpers
+    ' -------------------------------------------------------------------------
+
+    function isTokenExpired() as boolean
+        if m.global.tokenIssuedAt = 0 or m.global.tokenExpiresIn = 0
+            return true
+        end if
+        dt = CreateObject("roDateTime")
+        dt.Mark()
+        elapsed = dt.AsSeconds() - m.global.tokenIssuedAt
+        return elapsed >= m.global.tokenExpiresIn
+    end function
+
+    sub startRefreshTimer()
+        if m.global.tokenIssuedAt = 0 or m.global.tokenExpiresIn = 0 then return
+        dt = CreateObject("roDateTime")
+        dt.Mark()
+        elapsed = dt.AsSeconds() - m.global.tokenIssuedAt
+        threshold = Int(m.global.tokenExpiresIn * 2 / 3)
+        remaining = threshold - elapsed
+        if remaining < 30 then remaining = 30
+        m.refreshTimer.duration = remaining
+        m.refreshTimer.control = "start"
+    end sub
+
+    sub onRefreshTimerFired()
+        if m.global.isRefreshing then return
+        m.global.isRefreshing = true
+        task = CreateObject("roSGNode", "TokenRefreshTask")
+        task.serverUrl = m.global.serverUrl
+        task.refreshToken = m.global.refreshToken
+        task.deviceUuid = m.global.deviceUuid
+        task.observeField("result", "onTokenRefreshResult")
+        task.control = "RUN"
+        m.activeRefreshTask = task  ' hold reference to prevent GC
+    end sub
+
+    sub onTokenRefreshResult(event as object)
+        result = event.getData()
+        m.global.isRefreshing = false
+        m.activeRefreshTask = invalid
+
+        if result.success
+            m.global.accessToken = result.accessToken
+            m.global.refreshToken = result.refreshToken
+            m.global.tokenExpiresIn = result.expiresIn
+            dt = CreateObject("roDateTime")
+            dt.Mark()
+            m.global.tokenIssuedAt = dt.AsSeconds()
+
+            reg = CreateObject("roRegistrySection", "auth")
+            reg.Write("accessToken", result.accessToken)
+            reg.Write("refreshToken", result.refreshToken)
+            reg.Write("tokenExpiresIn", result.expiresIn.ToStr())
+            reg.Write("tokenIssuedAt", m.global.tokenIssuedAt.ToStr())
+            reg.Flush()
+
+            startRefreshTimer()
+        else
+            ' Refresh failed — clear credentials and go back to login
+            clearAuthAndLogin()
+        end if
+    end sub
+
+    sub clearAuthAndLogin()
+        m.global.accessToken = ""
+        m.global.refreshToken = ""
+        m.global.tokenIssuedAt = 0
+
+        reg = CreateObject("roRegistrySection", "auth")
+        reg.Write("accessToken", "")
+        reg.Write("refreshToken", "")
+        reg.Flush()
+
+        ' Clear the nav stack
+        while m.navStack.count() > 0
+            topItem = m.navStack.pop()
+            m.navContainer.removeChild(topItem.component)
+        end while
+
+        pushScreen("LoginScreen", {})
+    end sub
+
+    ' -------------------------------------------------------------------------
+    ' Navigation stack
+    ' -------------------------------------------------------------------------
+
+    sub pushScreen(screenName as string, params as object)
+        ' Hide the current top screen
+        if m.navStack.count() > 0
+            m.navStack[m.navStack.count() - 1].component.visible = false
+        end if
+
+        newScreen = m.navContainer.createChild(screenName)
+
+        ' Inject params as interface fields
+        if params <> invalid
+            for each key in params
+                newScreen[key] = params[key]
+            end for
+        end if
+
+        m.navStack.push({component: newScreen, name: screenName})
+        newScreen.setFocus(true)
+
+        updateMusicBarVisibility(screenName)
+    end sub
+
+    sub popScreen()
+        if m.navStack.count() <= 1 then return
+
+        topItem = m.navStack.pop()
+        m.navContainer.removeChild(topItem.component)
+
+        if m.navStack.count() > 0
+            newTop = m.navStack[m.navStack.count() - 1]
+            newTop.component.visible = true
+            newTop.component.setFocus(true)
+            updateMusicBarVisibility(newTop.name)
+        end if
+    end sub
+
+    sub updateMusicBarVisibility(screenName as string)
+        state = m.global.musicPlayerState
+        isPlaying = (state.status = "playing" or state.status = "paused")
+        hideOnScreens = ["SlideshowScreen", "VideoPlayerScreen"]
+
+        shouldHide = false
+        for each s in hideOnScreens
+            if screenName = s
+                shouldHide = true
+                exit for
+            end if
+        end for
+
+        m.musicBar.visible = isPlaying and not shouldHide
+    end sub
+
+    sub onMusicPlayerStateChanged()
+        if m.navStack.count() > 0
+            topName = m.navStack[m.navStack.count() - 1].name
+            updateMusicBarVisibility(topName)
+        end if
+    end sub
+
+    ' -------------------------------------------------------------------------
+    ' Navigation request handlers (screens write to scene fields)
+    ' -------------------------------------------------------------------------
+
+    sub onNavigateRequest(event as object)
+        req = event.getData()
+        if req = invalid or req.screen = invalid then return
+        params = req.params
+        if params = invalid then params = {}
+        pushScreen(req.screen, params)
+    end sub
+
+    sub onBackRequest(event as object)
+        doBack()
+    end sub
+
+    sub doBack()
+        if m.navStack.count() > 1
+            popScreen()
+        else
+            m.top.exitChannel()
+        end if
+    end sub
+
+    function onKeyEvent(key as string, press as boolean) as boolean
+        if press and key = "back"
+            doBack()
+            return true
+        end if
+        return false
+    end function
+  ]]>
+  </script>
+
+  <children>
+    <Poster
+        id="bgImage"
+        uri="pkg:/images/bokeh-bg-4k.webp"
+        width="1280" height="720"
+        loadDisplayMode="scaleToFit"/>
+
+    <Group id="navContainer" width="1280" height="720"/>
+
+    <MusicPlayerBar id="musicBar" translation="[0, 640]" visible="false"/>
+
+    <Timer id="refreshTimer" repeat="false"/>
+  </children>
+
+</component>

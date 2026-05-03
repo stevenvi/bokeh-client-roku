@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Generic authenticated HTTP task.
+
+  Input fields:
+    method      - "GET" | "POST" | "PUT" | "DELETE"
+    url         - full URL including scheme
+    body        - JSON string for POST/PUT (may be empty)
+    accessToken - Bearer token (leave empty for unauthenticated requests)
+    requestId   - caller-supplied correlation ID, echoed in result
+
+  Output field:
+    result      - assocarray { success, statusCode, json, rawBody, error, requestId }
+-->
+<component name="ApiTask" extends="Task">
+
+  <interface>
+    <field id="method"      type="string"    value="GET"/>
+    <field id="url"         type="string"    value=""/>
+    <field id="body"        type="string"    value=""/>
+    <field id="accessToken" type="string"    value=""/>
+    <field id="requestId"   type="string"    value=""/>
+    <field id="result"      type="assocarray"/>
+  </interface>
+
+  <script type="text/brightscript">
+  <![CDATA[
+    sub init()
+        m.top.functionName = "execute"
+    end sub
+
+    sub execute()
+        print "[ApiTask] execute start, url=" + m.top.url + " method=" + m.top.method
+
+        http = CreateObject("roUrlTransfer")
+        http.SetUrl(m.top.url)
+        http.SetCertificatesFile("common:/certs/ca-bundle.crt")
+        http.InitClientCertificates()
+
+        if m.top.accessToken <> "" and m.top.accessToken <> invalid
+            http.AddHeader("Authorization", "Bearer " + m.top.accessToken)
+        end if
+        http.AddHeader("Content-Type", "application/json")
+        http.AddHeader("Accept", "application/json")
+
+        port = CreateObject("roMessagePort")
+        http.SetMessagePort(port)
+
+        method = m.top.method
+        if method = "GET"
+            http.AsyncGetToString()
+        else if method = "DELETE"
+            http.SetRequest("DELETE")
+            http.AsyncGetToString()
+        else if method = "POST"
+            http.AsyncPostFromString(m.top.body)
+        else if method = "PUT"
+            http.SetRequest("PUT")
+            http.AsyncPostFromString(m.top.body)
+        else
+            http.AsyncGetToString()
+        end if
+
+        print "[ApiTask] waiting for response..."
+        msg = wait(15000, port)
+        print "[ApiTask] wait returned, msg type=" + type(msg)
+
+        result = {
+            success: false,
+            statusCode: 0,
+            json: invalid,
+            rawBody: "",
+            error: "",
+            requestId: m.top.requestId
+        }
+
+        if msg <> invalid and type(msg) = "roUrlEvent"
+            statusCode = msg.GetResponseCode()
+            result.statusCode = statusCode
+            responseBody = msg.GetString()
+            result.rawBody = responseBody
+            print "[ApiTask] response statusCode=" + statusCode.ToStr()
+
+            if statusCode >= 200 and statusCode < 300
+                result.success = true
+                if responseBody <> "" and responseBody <> invalid
+                    parsed = ParseJson(responseBody)
+                    if parsed <> invalid
+                        result.json = parsed
+                    end if
+                end if
+            else
+                result.error = "HTTP " + statusCode.ToStr()
+                if responseBody <> "" and responseBody <> invalid
+                    parsed = ParseJson(responseBody)
+                    if parsed <> invalid and parsed.message <> invalid
+                        result.error = parsed.message
+                    end if
+                end if
+            end if
+        else
+            print "[ApiTask] timed out or no response"
+            result.error = "Request timed out or network error"
+        end if
+
+        print "[ApiTask] done, success=" + result.success.ToStr() + " error=" + result.error
+        m.top.result = result
+    end sub
+  ]]>
+  </script>
+
+</component>

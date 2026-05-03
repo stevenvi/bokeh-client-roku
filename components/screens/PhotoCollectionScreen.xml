@@ -1,0 +1,250 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Photo collection screen.
+  Shows a row of sub-collections (if any) followed by a grid of photos.
+
+  Interface fields (set by MainScene when pushing):
+    collectionId   - integer
+    collectionName - string
+
+  Navigation:
+    D-pad Up from top row of photo grid → focus sub-collection row
+    D-pad Down from sub-collection row → focus photo grid
+    OK on sub-collection → push new PhotoCollectionScreen
+    OK on photo → push SlideshowScreen starting at that item
+-->
+<component name="PhotoCollectionScreen" extends="Group">
+
+  <interface>
+    <field id="collectionId"   type="integer" value="0"/>
+    <field id="collectionName" type="string"  value=""/>
+  </interface>
+
+  <script type="text/brightscript">
+  <![CDATA[
+    sub init()
+        m.subGrid     = m.top.findNode("subCollectionsGrid")
+        m.photoGrid   = m.top.findNode("photosGrid")
+        m.subRow      = m.top.findNode("subCollectionsRow")
+        m.headerLabel = m.top.findNode("headerLabel")
+        m.loadingLabel = m.top.findNode("loadingLabel")
+
+        m.subGrid.observeField("itemSelected", "onSubCollectionSelected")
+        m.photoGrid.observeField("itemSelected", "onPhotoSelected")
+        m.photoGrid.observeField("itemFocused", "onPhotoFocused")
+
+        m.subCollections  = []
+        m.slideshowItems  = []
+        m.nextCursor      = ""
+        m.loadingMore     = false
+
+        m.top.observeField("collectionId", "onCollectionIdSet")
+    end sub
+
+    sub onCollectionIdSet()
+        id = m.top.collectionId
+        if id = 0 then return
+        m.headerLabel.text = m.top.collectionName
+        loadSubCollections(id)
+        loadSlideshowPage(id, "")
+    end sub
+
+    ' -------------------------------------------------------------------------
+    ' Data loading
+    ' -------------------------------------------------------------------------
+
+    sub loadSubCollections(id as integer)
+        task = CreateObject("roSGNode", "ApiTask")
+        task.method = "GET"
+        task.url = m.global.serverUrl + "/api/v1/collections/" + id.ToStr() + "/collections"
+        task.accessToken = m.global.accessToken
+        task.requestId = "subcollections"
+        task.observeField("result", "onSubCollectionsResult")
+        task.control = "RUN"
+        m.subTask = task
+    end sub
+
+    sub onSubCollectionsResult(event as object)
+        result = event.getData()
+        if not result.success or result.json = invalid then return
+        subs = result.json
+        if type(subs) <> "roArray" or subs.count() = 0
+            m.subRow.visible = false
+            return
+        end if
+
+        m.subCollections = subs
+        content = CreateObject("roSGNode", "ContentNode")
+        for each s in subs
+            child = CreateObject("roSGNode", "ContentNode")
+            child.title = s.name
+            imgUrl = m.global.serverUrl + "/images/collections/" + s.id.ToStr() + "/cover"
+            child.HDPosterUrl = imgUrl + "?access_token=" + m.global.accessToken + "&format=webp"
+            content.appendChild(child)
+        end for
+        m.subGrid.content = content
+        m.subRow.visible = true
+    end sub
+
+    sub loadSlideshowPage(id as integer, cursor as string)
+        m.loadingMore = true
+        url = m.global.serverUrl + "/api/v1/collections/" + id.ToStr() + "/slideshow?page_size=50"
+        if cursor <> ""
+            url = url + "&cursor=" + cursor
+        end if
+        task = CreateObject("roSGNode", "ApiTask")
+        task.method = "GET"
+        task.url = url
+        task.accessToken = m.global.accessToken
+        task.requestId = "slideshow"
+        task.observeField("result", "onSlideshowResult")
+        task.control = "RUN"
+        m.photoTask = task
+    end sub
+
+    sub onSlideshowResult(event as object)
+        m.loadingMore = false
+        result = event.getData()
+        if not result.success or result.json = invalid then return
+
+        data = result.json
+        items = data.items
+        if items = invalid or type(items) <> "roArray" then return
+
+        m.nextCursor = data.next_cursor
+        if m.nextCursor = invalid then m.nextCursor = ""
+
+        ' Append to existing content or create new
+        if m.photoGrid.content = invalid
+            m.photoGrid.content = CreateObject("roSGNode", "ContentNode")
+        end if
+
+        for each item in items
+            m.slideshowItems.push(item)
+            child = CreateObject("roSGNode", "ContentNode")
+            child.title = item.title
+            imgUrl = m.global.serverUrl + "/images/" + item.id.ToStr() + "/thumb"
+            child.HDPosterUrl = imgUrl + "?access_token=" + m.global.accessToken + "&format=webp"
+            ' Store item id for slideshow navigation (unused by renderer, harmless)
+            child.addFields({itemId: item.id})
+            m.photoGrid.content.appendChild(child)
+        end for
+
+        m.loadingLabel.visible = false
+        m.photoGrid.setFocus(true)
+    end sub
+
+    ' -------------------------------------------------------------------------
+    ' Selection handlers
+    ' -------------------------------------------------------------------------
+
+    sub onSubCollectionSelected()
+        index = m.subGrid.itemSelected
+        if index < 0 or index >= m.subCollections.count() then return
+        subColl = m.subCollections[index]
+        m.top.getScene().navigateRequest = {
+            screen: "PhotoCollectionScreen",
+            params: {collectionId: subColl.id, collectionName: subColl.name}
+        }
+    end sub
+
+    sub onPhotoSelected()
+        index = m.photoGrid.itemSelected
+        if index < 0 or index >= m.slideshowItems.count() then return
+        startItem = m.slideshowItems[index]
+        m.top.getScene().navigateRequest = {
+            screen: "SlideshowScreen",
+            params: {
+                collectionId: m.top.collectionId,
+                startItemId: startItem.id,
+                startIndex: index,
+                preloadedItems: m.slideshowItems,
+                nextCursor: m.nextCursor
+            }
+        }
+    end sub
+
+    sub onPhotoFocused()
+        index = m.photoGrid.itemFocused
+        ' Load next page when approaching the end
+        if not m.loadingMore and m.nextCursor <> "" and index >= m.slideshowItems.count() - 8
+            loadSlideshowPage(m.top.collectionId, m.nextCursor)
+        end if
+    end sub
+
+    ' -------------------------------------------------------------------------
+    ' Key events: move focus between sub-collection row and photo grid
+    ' -------------------------------------------------------------------------
+
+    function onKeyEvent(key as string, press as boolean) as boolean
+        if not press then return false
+        if key = "up" and m.photoGrid.isInFocusChain()
+            ' If at the top row of the photo grid, move up to sub-collections
+            if m.subRow.visible and m.photoGrid.itemFocused < m.photoGrid.numColumns
+                m.subGrid.setFocus(true)
+                return true
+            end if
+        else if key = "down" and m.subGrid.isInFocusChain()
+            m.photoGrid.setFocus(true)
+            return true
+        end if
+        return false
+    end function
+  ]]>
+  </script>
+
+  <children>
+    <!-- Header -->
+    <Rectangle color="0x0f0f0fCC" width="1280" height="56"/>
+    <Label
+        id="headerLabel"
+        translation="[30, 0]"
+        width="1220" height="56"
+        vertAlign="center"
+        font="font:LargeSystemFont"
+        color="0xFFFFFFFF"/>
+
+    <!-- Sub-collections row (hidden until data arrives) -->
+    <Group id="subCollectionsRow" translation="[0, 58]" visible="false">
+        <Label
+            text="Folders"
+            translation="[30, 0]"
+            width="300" height="28"
+            font="font:SmallSystemFont"
+            color="0xAAAAAAAA"/>
+        <MarkupGrid
+            id="subCollectionsGrid"
+            translation="[30, 30]"
+            width="1220" height="160"
+            numColumns="8"
+            itemSize="[140, 154]"
+            itemSpacing="[10, 0]"
+            itemComponentName="GridItemRenderer"
+            numRows="1"
+            drawFocusFeedback="false"/>
+    </Group>
+
+    <!-- Loading indicator -->
+    <Label
+        id="loadingLabel"
+        translation="[0, 200]"
+        width="1280" height="60"
+        horizAlign="center"
+        vertAlign="center"
+        font="font:MediumSystemFont"
+        color="0xAAAAAAAA"
+        text="Loading..."/>
+
+    <!-- Photos grid — repositioned dynamically if sub-collections are shown -->
+    <MarkupGrid
+        id="photosGrid"
+        translation="[30, 260]"
+        width="1220" height="400"
+        numColumns="4"
+        itemSize="[280, 190]"
+        itemSpacing="[20, 16]"
+        itemComponentName="GridItemRenderer"
+        drawFocusFeedback="false"/>
+  </children>
+
+</component>
