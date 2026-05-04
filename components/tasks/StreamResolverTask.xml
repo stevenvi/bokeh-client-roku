@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Resolve a /videos/{id}/stream redirect to determine which format the
+  server is serving (raw mp4 vs HLS), so the Video node can be configured
+  with the correct streamFormat.
+
+  Inputs:
+    url         - string  /videos/{id}/stream URL
+    accessToken - string  Bearer token
+
+  Output:
+    result - assocarray { success, streamFormat ("hls"|"mp4"), contentType }
+-->
+<component name="StreamResolverTask" extends="Task">
+
+  <interface>
+    <field id="url"         type="string"/>
+    <field id="accessToken" type="string"/>
+    <field id="result"      type="assocarray" alwaysNotify="true"/>
+  </interface>
+
+  <script type="text/brightscript">
+  <![CDATA[
+    sub init()
+        m.top.functionName = "resolve"
+    end sub
+
+    sub resolve()
+        http = CreateObject("roUrlTransfer")
+        http.SetUrl(m.top.url)
+        http.SetCertificatesFile("common:/certs/ca-bundle.crt")
+        http.InitClientCertificates()
+        http.AddHeader("Authorization", "Bearer " + m.top.accessToken)
+        http.SetRequest("HEAD")
+
+        port = CreateObject("roMessagePort")
+        http.SetMessagePort(port)
+
+        result = {success: false, streamFormat: "", contentType: ""}
+
+        if http.AsyncHead()
+            msg = wait(10000, port)
+            if type(msg) = "roUrlEvent"
+                code = msg.GetResponseCode()
+                ctype = ""
+                headers = msg.GetResponseHeaders()
+                if headers <> invalid
+                    for each k in headers
+                        if LCase(k) = "content-type"
+                            ctype = LCase(headers[k])
+                            exit for
+                        end if
+                    end for
+                end if
+                result.contentType = ctype
+                if code >= 200 and code < 300
+                    result.success = true
+                    if Instr(1, ctype, "mpegurl") > 0 or Instr(1, ctype, "m3u8") > 0
+                        result.streamFormat = "hls"
+                    else
+                        result.streamFormat = "mp4"
+                    end if
+                end if
+                print "[StreamResolver] code="; code; " ctype="; ctype; " streamFormat="; result.streamFormat
+            else
+                print "[StreamResolver] no response within timeout"
+            end if
+        else
+            print "[StreamResolver] AsyncHead failed"
+        end if
+
+        m.top.result = result
+    end sub
+  ]]>
+  </script>
+
+</component>

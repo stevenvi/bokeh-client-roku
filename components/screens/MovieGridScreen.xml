@@ -1,0 +1,178 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Vertical MarkupGrid of tall23 movie posters.
+  API: GET /api/v1/collections/{id}/videos
+  OK -> if bookmark_seconds > 5 show ResumeDialog, else launch player.
+-->
+<component name="MovieGridScreen" extends="Group">
+
+  <interface>
+    <field id="collectionId"   type="integer" onChange="onParamsChange"/>
+    <field id="collectionName" type="string"/>
+  </interface>
+
+  <script type="text/brightscript" uri="pkg:/source/ImageUrls.brs"/>
+  <script type="text/brightscript" uri="pkg:/source/Util.brs"/>
+  <script type="text/brightscript" uri="pkg:/source/Nav.brs"/>
+
+  <script type="text/brightscript">
+  <![CDATA[
+    sub init()
+        m.grid = m.top.findNode("movieGrid")
+        m.grid.observeField("itemSelected", "onItemSelected")
+        m.top.observeField("visible", "onVisibleChange")
+        m.videos = []
+        m.kicked = false
+        m.pendingIdx = -1
+        m.dialog = invalid
+
+        m.tileW = 200
+        m.tileH = 300  ' 1.5x for tall23
+        m.cellH = m.tileH + 64
+        m.cols = 5
+        m.hGap = 20
+        m.vGap = 24
+        m.visibleRows = 2
+    end sub
+
+    sub onVisibleChange()
+        if m.top.visible and m.dialog = invalid
+            m.grid.setFocus(true)
+        end if
+    end sub
+
+    sub onParamsChange()
+        if m.kicked then return
+        if m.top.collectionId <= 0 then return
+        m.kicked = true
+        kickRequest()
+    end sub
+
+    sub kickRequest()
+        task = CreateObject("roSGNode", "ApiTask")
+        task.method = "GET"
+        task.url = m.global.serverUrl + "/api/v1/collections/" + m.top.collectionId.ToStr() + "/videos?page_size=1000"
+        task.accessToken = m.global.accessToken
+        task.requestId = "videos"
+        task.observeField("result", "onApiResult")
+        task.control = "RUN"
+        m.videosTask = task
+    end sub
+
+    sub onApiResult(event as object)
+        result = event.getData()
+        if result = invalid then return
+        if not result.success or result.json = invalid then return
+        items = []
+        if type(result.json) = "roArray"
+            items = result.json
+        else if result.json.items <> invalid
+            items = result.json.items
+        end if
+        m.videos = items
+        renderGrid()
+    end sub
+
+    sub renderGrid()
+        m.grid.numRows = m.visibleRows
+        m.grid.numColumns = m.cols
+        m.grid.itemSize = [m.tileW, m.cellH]
+        m.grid.itemSpacing = [m.hGap, m.vGap]
+
+        content = CreateObject("roSGNode", "ContentNode")
+        for each v in m.videos
+            node = content.createChild("ContentNode")
+            dateStr = ""
+            if v.date <> invalid then dateStr = formatDate(v.date)
+            title = ""
+            if v.title <> invalid then title = v.title
+            node.addFields({
+                id: v.id.ToStr(),
+                aspect: "tall23",
+                tileSize: m.tileW,
+                coverUrl: coverForVideo(m.global.serverUrl, v.id),
+                labelTop: title,
+                labelBottom: dateStr,
+                labelRows: 2
+            })
+        end for
+        m.grid.content = content
+        m.grid.setFocus(true)
+    end sub
+
+    sub onItemSelected()
+        idx = m.grid.itemSelected
+        if idx < 0 or idx >= m.videos.count() then return
+        v = m.videos[idx]
+        bs = 0
+        if v.bookmark_seconds <> invalid then bs = v.bookmark_seconds
+        if bs > 5
+            m.pendingIdx = idx
+            showResumeDialog(bs)
+        else
+            launchPlayer(v, 0)
+        end if
+    end sub
+
+    sub showResumeDialog(bs as integer)
+        if m.dialog <> invalid then return
+        m.dialog = m.top.createChild("ResumeDialog")
+        m.dialog.bookmarkSeconds = bs
+        m.dialog.observeField("selected", "onDialogSelected")
+        m.dialog.observeField("cancelled", "onDialogCancelled")
+        m.dialog.setFocus(true)
+    end sub
+
+    sub closeDialog()
+        if m.dialog = invalid then return
+        m.top.removeChild(m.dialog)
+        m.dialog = invalid
+        m.grid.setFocus(true)
+    end sub
+
+    sub onDialogSelected(event as object)
+        choice = event.getData()
+        idx = m.pendingIdx
+        m.pendingIdx = -1
+        closeDialog()
+        if idx < 0 or idx >= m.videos.count() then return
+        v = m.videos[idx]
+        startSec = 0
+        if choice = "resume" and v.bookmark_seconds <> invalid then startSec = v.bookmark_seconds
+        launchPlayer(v, startSec)
+    end sub
+
+    sub onDialogCancelled(event as object)
+        m.pendingIdx = -1
+        closeDialog()
+    end sub
+
+    sub launchPlayer(v as object, startSec as integer)
+        title = ""
+        if v.title <> invalid then title = v.title
+        params = {
+            collectionId: m.top.collectionId,
+            itemId: v.id,
+            videoId: v.id,
+            title: title,
+            startSeconds: startSec
+        }
+        navigate(m.top.getScene(), "VideoPlayerScreen", params, "")
+    end sub
+  ]]>
+  </script>
+
+  <children>
+    <Breadcrumb/>
+    <Group id="viewport" translation="[40, 100]" clippingRect="[0, 0, 1200, 600]">
+        <MarkupGrid id="movieGrid"
+            itemSize="[200, 364]"
+            itemSpacing="[20, 24]"
+            numColumns="5"
+            numRows="2"
+            itemComponentName="MediaTile"
+            drawFocusFeedback="false"/>
+    </Group>
+  </children>
+
+</component>

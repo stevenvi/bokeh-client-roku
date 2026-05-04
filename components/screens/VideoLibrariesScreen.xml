@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Lists video collections passed in via the `collections` interface field.
+  No API call. OK navigates to MovieGridScreen for movie collections, else
+  HomeMovieScreen.
+-->
+<component name="VideoLibrariesScreen" extends="Group">
+
+  <interface>
+    <field id="collections" type="array" onChange="onCollectionsChange"/>
+  </interface>
+
+  <script type="text/brightscript" uri="pkg:/source/ImageUrls.brs"/>
+  <script type="text/brightscript" uri="pkg:/source/MediaTypes.brs"/>
+  <script type="text/brightscript" uri="pkg:/source/Nav.brs"/>
+
+  <script type="text/brightscript">
+  <![CDATA[
+    sub init()
+        m.grid = m.top.findNode("videoGrid")
+        m.grid.observeField("itemSelected", "onItemSelected")
+        m.top.observeField("visible", "onVisibleChange")
+        m.collectionsList = []
+    end sub
+
+    sub onVisibleChange()
+        if m.top.visible then m.grid.setFocus(true)
+    end sub
+
+    sub onCollectionsChange()
+        colls = m.top.collections
+        if colls = invalid then return
+        m.collectionsList = colls
+
+        content = CreateObject("roSGNode", "ContentNode")
+        for each coll in colls
+            node = content.createChild("ContentNode")
+            node.addFields({
+                id: coll.id.ToStr(),
+                aspect: "square",
+                tileSize: 280,
+                coverUrl: coverForCollection(m.global.serverUrl, coll.id),
+                labelTop: coll.name,
+                labelBottom: "",
+                labelRows: 1
+            })
+        end for
+        m.grid.content = content
+        m.grid.setFocus(true)
+    end sub
+
+    sub onItemSelected()
+        idx = m.grid.itemSelected
+        if idx < 0 or idx >= m.collectionsList.count() then return
+        coll = m.collectionsList[idx]
+        mt = mediaTypeOfCollection(coll)
+        scene = m.top.getScene()
+        if mt = "movie"
+            navigate(scene, "MovieGridScreen", {collectionId: coll.id, collectionName: coll.name}, coll.name)
+        else
+            navigate(scene, "HomeMovieScreen", {collectionId: coll.id, collectionName: coll.name}, coll.name)
+        end if
+    end sub
+  ]]>
+  </script>
+
+  <children>
+    <Breadcrumb/>
+
+    <MarkupGrid
+        id="videoGrid"
+        translation="[40, 100]"
+        numColumns="4"
+        itemSize="[280, 320]"
+        itemSpacing="[20, 30]"
+        itemComponentName="MediaTile"
+        drawFocusFeedback="false"/>
+  </children>
+
+</component>

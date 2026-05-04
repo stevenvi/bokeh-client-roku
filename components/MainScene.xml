@@ -4,7 +4,7 @@
   <interface>
     <!-- Screens write to these fields to trigger navigation in MainScene -->
     <field id="navigateRequest" type="assocarray" onChange="onNavigateRequest"/>
-    <field id="backRequest"     type="boolean"    onChange="onBackRequest"/>
+    <field id="backRequest"     type="boolean"    onChange="onBackRequest" alwaysNotify="true"/>
   </interface>
 
   <script type="text/brightscript">

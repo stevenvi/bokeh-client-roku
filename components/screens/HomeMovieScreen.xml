@@ -1,0 +1,314 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Home-movie collection: parallel calls to /collections and /videos.
+  Renders sub-collections (wide43) and videos (wide43) stacked.
+  OK on sub recurses; OK on video shows ResumeDialog or launches player.
+-->
+<component name="HomeMovieScreen" extends="Group">
+
+  <interface>
+    <field id="collectionId"   type="integer" onChange="onParamsChange"/>
+    <field id="collectionName" type="string"/>
+  </interface>
+
+  <script type="text/brightscript" uri="pkg:/source/ImageUrls.brs"/>
+  <script type="text/brightscript" uri="pkg:/source/Util.brs"/>
+  <script type="text/brightscript" uri="pkg:/source/Nav.brs"/>
+
+  <script type="text/brightscript">
+  <![CDATA[
+    sub init()
+        m.subsGrid = m.top.findNode("subsGrid")
+        m.videosGrid = m.top.findNode("videosGrid")
+
+        m.subsGrid.observeField("itemSelected", "onSubsSelected")
+        m.subsGrid.observeField("itemFocused", "onSubsFocused")
+        m.videosGrid.observeField("itemSelected", "onVideosSelected")
+        m.videosGrid.observeField("itemFocused", "onVideosFocused")
+        m.top.observeField("visible", "onVisibleChange")
+
+        m.subs = []
+        m.videos = []
+        m.subsLoaded = false
+        m.videosLoaded = false
+        m.kicked = false
+        m.hasSubs = false
+        m.hasVideos = false
+        m.activeGrid = invalid
+        m.pendingIdx = -1
+        m.dialog = invalid
+
+        m.tileW = 280
+        m.tileH = 210  ' 0.75x for wide43
+        m.cellH = m.tileH + 64
+        m.cols = 4
+        m.hGap = 20
+        m.vGap = 24
+        m.subsVisibleRows = 2
+        m.videosVisibleRows = 2
+    end sub
+
+    sub onVisibleChange()
+        if m.top.visible and m.dialog = invalid
+            if m.activeGrid <> invalid then m.activeGrid.setFocus(true)
+        end if
+    end sub
+
+    sub onParamsChange()
+        if m.kicked then return
+        if m.top.collectionId <= 0 then return
+        m.kicked = true
+        kickRequests()
+    end sub
+
+    sub kickRequests()
+        base = m.global.serverUrl + "/api/v1/collections/" + m.top.collectionId.ToStr()
+
+        subsTask = CreateObject("roSGNode", "ApiTask")
+        subsTask.method = "GET"
+        subsTask.url = base + "/collections"
+        subsTask.accessToken = m.global.accessToken
+        subsTask.requestId = "subs"
+        subsTask.observeField("result", "onApiResult")
+        subsTask.control = "RUN"
+        m.subsTask = subsTask
+
+        videosTask = CreateObject("roSGNode", "ApiTask")
+        videosTask.method = "GET"
+        videosTask.url = base + "/videos?page_size=1000"
+        videosTask.accessToken = m.global.accessToken
+        videosTask.requestId = "videos"
+        videosTask.observeField("result", "onApiResult")
+        videosTask.control = "RUN"
+        m.videosTask = videosTask
+    end sub
+
+    sub onApiResult(event as object)
+        result = event.getData()
+        if result = invalid then return
+        rid = result.requestId
+        if rid = "subs"
+            m.subsLoaded = true
+            if result.success and result.json <> invalid and type(result.json) = "roArray"
+                m.subs = result.json
+            end if
+            if m.videosLoaded then renderAll()
+        else if rid = "videos"
+            m.videosLoaded = true
+            if result.success and result.json <> invalid
+                if type(result.json) = "roArray"
+                    m.videos = result.json
+                else if result.json.items <> invalid
+                    m.videos = result.json.items
+                end if
+            end if
+            if m.subsLoaded then renderAll()
+        end if
+    end sub
+
+    sub renderAll()
+        m.hasSubs = (m.subs.count() > 0)
+        m.hasVideos = (m.videos.count() > 0)
+
+        if m.hasSubs
+            m.subsGrid.numRows = m.subsVisibleRows
+            m.subsGrid.numColumns = m.cols
+            m.subsGrid.itemSize = [m.tileW, m.cellH]
+            m.subsGrid.itemSpacing = [m.hGap, m.vGap]
+            m.subsGrid.translation = [0, 0]
+
+            content = CreateObject("roSGNode", "ContentNode")
+            for each coll in m.subs
+                node = content.createChild("ContentNode")
+                dateStr = ""
+                if coll.date <> invalid then dateStr = formatDate(coll.date)
+                node.addFields({
+                    id: coll.id.ToStr(),
+                    aspect: "wide43",
+                    tileSize: m.tileW,
+                    coverUrl: coverForCollection(m.global.serverUrl, coll.id),
+                    labelTop: coll.name,
+                    labelBottom: dateStr,
+                    labelRows: 2
+                })
+            end for
+            m.subsGrid.content = content
+        end if
+
+        if m.hasVideos
+            m.videosGrid.numRows = m.videosVisibleRows
+            m.videosGrid.numColumns = m.cols
+            m.videosGrid.itemSize = [m.tileW, m.cellH]
+            m.videosGrid.itemSpacing = [m.hGap, m.vGap]
+            m.videosGrid.translation = [0, 0]
+
+            content = CreateObject("roSGNode", "ContentNode")
+            for each v in m.videos
+                node = content.createChild("ContentNode")
+                dateStr = ""
+                if v.date <> invalid then dateStr = formatDate(v.date)
+                title = ""
+                if v.title <> invalid then title = v.title
+                node.addFields({
+                    id: v.id.ToStr(),
+                    aspect: "wide43",
+                    tileSize: m.tileW,
+                    coverUrl: coverForVideo(m.global.serverUrl, v.id),
+                    labelTop: title,
+                    labelBottom: dateStr,
+                    labelRows: 2
+                })
+            end for
+            m.videosGrid.content = content
+        end if
+
+        if m.hasSubs
+            showSubs()
+        else if m.hasVideos
+            showVideos()
+        end if
+    end sub
+
+    sub showSubs()
+        m.subsGrid.visible = true
+        m.videosGrid.visible = false
+        m.activeGrid = m.subsGrid
+        m.subsGrid.setFocus(true)
+    end sub
+
+    sub showVideos()
+        m.subsGrid.visible = false
+        m.videosGrid.visible = true
+        m.activeGrid = m.videosGrid
+        m.videosGrid.setFocus(true)
+    end sub
+
+    sub onSubsFocused()
+        m.activeGrid = m.subsGrid
+    end sub
+
+    sub onVideosFocused()
+        m.activeGrid = m.videosGrid
+    end sub
+
+    sub onSubsSelected()
+        idx = m.subsGrid.itemSelected
+        if idx < 0 or idx >= m.subs.count() then return
+        coll = m.subs[idx]
+        navigate(m.top.getScene(), "HomeMovieScreen", {collectionId: coll.id, collectionName: coll.name}, coll.name)
+    end sub
+
+    sub onVideosSelected()
+        idx = m.videosGrid.itemSelected
+        if idx < 0 or idx >= m.videos.count() then return
+        v = m.videos[idx]
+        bs = 0
+        if v.bookmark_seconds <> invalid then bs = v.bookmark_seconds
+        if bs > 5
+            m.pendingIdx = idx
+            showResumeDialog(bs)
+        else
+            launchPlayer(v, 0)
+        end if
+    end sub
+
+    sub showResumeDialog(bs as integer)
+        if m.dialog <> invalid then return
+        m.dialog = m.top.createChild("ResumeDialog")
+        m.dialog.bookmarkSeconds = bs
+        m.dialog.observeField("selected", "onDialogSelected")
+        m.dialog.observeField("cancelled", "onDialogCancelled")
+        m.dialog.setFocus(true)
+    end sub
+
+    sub closeDialog()
+        if m.dialog = invalid then return
+        m.top.removeChild(m.dialog)
+        m.dialog = invalid
+        if m.activeGrid <> invalid then m.activeGrid.setFocus(true)
+    end sub
+
+    sub onDialogSelected(event as object)
+        choice = event.getData()
+        idx = m.pendingIdx
+        m.pendingIdx = -1
+        closeDialog()
+        if idx < 0 or idx >= m.videos.count() then return
+        v = m.videos[idx]
+        startSec = 0
+        if choice = "resume" and v.bookmark_seconds <> invalid then startSec = v.bookmark_seconds
+        launchPlayer(v, startSec)
+    end sub
+
+    sub onDialogCancelled(event as object)
+        m.pendingIdx = -1
+        closeDialog()
+    end sub
+
+    sub launchPlayer(v as object, startSec as integer)
+        title = ""
+        if v.title <> invalid then title = v.title
+        params = {
+            collectionId: m.top.collectionId,
+            itemId: v.id,
+            videoId: v.id,
+            title: title,
+            startSeconds: startSec
+        }
+        navigate(m.top.getScene(), "VideoPlayerScreen", params, "")
+    end sub
+
+    function onKeyEvent(key as string, press as boolean) as boolean
+        if not press then return false
+        if not (m.hasSubs and m.hasVideos) then return false
+
+        if m.activeGrid = m.subsGrid and key = "down"
+            idx = m.subsGrid.itemFocused
+            rowIdx = Int(idx / m.cols)
+            lastRow = Int((m.subs.count() - 1) / m.cols)
+            if rowIdx = lastRow
+                col = idx mod m.cols
+                m.videosGrid.jumpToItem = col
+                showVideos()
+                return true
+            end if
+        end if
+        if m.activeGrid = m.videosGrid and key = "up"
+            idx = m.videosGrid.itemFocused
+            rowIdx = Int(idx / m.cols)
+            if rowIdx = 0
+                col = idx mod m.cols
+                lastRow = Int((m.subs.count() - 1) / m.cols)
+                target = lastRow * m.cols + col
+                if target >= m.subs.count() then target = m.subs.count() - 1
+                m.subsGrid.jumpToItem = target
+                showSubs()
+                return true
+            end if
+        end if
+        return false
+    end function
+  ]]>
+  </script>
+
+  <children>
+    <Breadcrumb/>
+    <Group id="viewport" translation="[40, 70]" clippingRect="[0, 0, 1200, 650]">
+        <MarkupGrid id="subsGrid"
+            itemSize="[280, 274]"
+            itemSpacing="[20, 24]"
+            numColumns="4"
+            numRows="1"
+            itemComponentName="MediaTile"
+            drawFocusFeedback="false"/>
+        <MarkupGrid id="videosGrid"
+            itemSize="[280, 274]"
+            itemSpacing="[20, 24]"
+            numColumns="4"
+            numRows="2"
+            itemComponentName="MediaTile"
+            drawFocusFeedback="false"/>
+    </Group>
+  </children>
+
+</component>

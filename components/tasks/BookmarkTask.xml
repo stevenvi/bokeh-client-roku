@@ -1,25 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Fire-and-forget bookmark save/clear.
-  Uses synchronous roUrlTransfer so the request completes before the task exits —
-  important for the "back from video" case where we need the save to land before
-  the screen is popped.
+  Fire-and-forget bookmark save.
 
-  Input fields:
-    serverUrl   - base URL
-    accessToken - Bearer token
-    itemId      - media item ID (integer)
-    positionSec - playback position in seconds (only used for action="set")
-    action      - "set" | "clear"
+  Inputs:
+    kind         - "video" | "show"
+    serverUrl    - base URL
+    accessToken  - Bearer token
+    collectionId - integer (video kind)
+    itemId       - media item ID (integer)
+    showId       - integer (show kind)
+    positionSec  - playback position in seconds
+
+  video kind: PUT /api/v1/collections/{collectionId}/items/{itemId}/bookmark
+              body: {position_seconds: N}
+  show kind:  PUT /api/v1/audio-shows/{showId}/bookmark
+              body: {media_item_id: itemId, position_seconds: N}
 -->
 <component name="BookmarkTask" extends="Task">
 
   <interface>
-    <field id="serverUrl"   type="string"  value=""/>
-    <field id="accessToken" type="string"  value=""/>
-    <field id="itemId"      type="integer" value="0"/>
-    <field id="positionSec" type="integer" value="0"/>
-    <field id="action"      type="string"  value="set"/>
+    <field id="kind"         type="string"  value="video"/>
+    <field id="serverUrl"    type="string"  value=""/>
+    <field id="accessToken"  type="string"  value=""/>
+    <field id="collectionId" type="integer" value="0"/>
+    <field id="itemId"       type="integer" value="0"/>
+    <field id="showId"       type="integer" value="0"/>
+    <field id="positionSec"  type="integer" value="0"/>
   </interface>
 
   <script type="text/brightscript">
@@ -29,7 +35,17 @@
     end sub
 
     sub execute()
-        url = m.top.serverUrl + "/api/v1/media/" + m.top.itemId.ToStr() + "/bookmark"
+        kind = m.top.kind
+        if kind = "video"
+            executeVideo()
+        else if kind = "show"
+            executeShow()
+        end if
+    end sub
+
+    sub executeVideo()
+        if m.top.collectionId <= 0 or m.top.itemId <= 0 then return
+        url = m.top.serverUrl + "/api/v1/collections/" + m.top.collectionId.ToStr() + "/items/" + m.top.itemId.ToStr() + "/bookmark"
 
         http = CreateObject("roUrlTransfer")
         http.SetUrl(url)
@@ -37,16 +53,27 @@
         http.InitClientCertificates()
         http.AddHeader("Authorization", "Bearer " + m.top.accessToken)
         http.AddHeader("Content-Type", "application/json")
+        http.SetRequest("PUT")
+        body = FormatJson({position_seconds: m.top.positionSec})
+        http.PostFromString(body)
+        print "[BookmarkTask] video PUT " + url + " pos=" + m.top.positionSec.ToStr()
+    end sub
 
-        if m.top.action = "clear"
-            http.SetRequest("DELETE")
-            http.GetToString()
-        else
-            http.SetRequest("PUT")
-            body = FormatJson({position_seconds: m.top.positionSec})
-            http.PostFromString(body)
-        end if
-        ' No result field — fire and forget
+    sub executeShow()
+        ' TODO: Phase 3 stub — show bookmarks
+        if m.top.showId <= 0 or m.top.itemId <= 0 then return
+        url = m.top.serverUrl + "/api/v1/audio-shows/" + m.top.showId.ToStr() + "/bookmark"
+
+        http = CreateObject("roUrlTransfer")
+        http.SetUrl(url)
+        http.SetCertificatesFile("common:/certs/ca-bundle.crt")
+        http.InitClientCertificates()
+        http.AddHeader("Authorization", "Bearer " + m.top.accessToken)
+        http.AddHeader("Content-Type", "application/json")
+        http.SetRequest("PUT")
+        body = FormatJson({media_item_id: m.top.itemId, position_seconds: m.top.positionSec})
+        http.PostFromString(body)
+        print "[BookmarkTask] show PUT " + url + " pos=" + m.top.positionSec.ToStr()
     end sub
   ]]>
   </script>

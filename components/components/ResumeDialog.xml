@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Inline overlay dialog (not a Roku Dialog) for resume-vs-restart prompts.
+  Dimmed background + centered card with two buttons.
+
+  Inputs:
+    bookmarkSeconds - integer, the saved position
+  Outputs:
+    selected  - "resume" | "restart" (alwaysNotify)
+    cancelled - boolean (set true on Back, alwaysNotify)
+-->
+<component name="ResumeDialog" extends="Group">
+
+  <interface>
+    <field id="bookmarkSeconds" type="integer" value="0" onChange="onBookmarkChange"/>
+    <field id="selected"        type="string"  alwaysNotify="true"/>
+    <field id="cancelled"       type="boolean" alwaysNotify="true"/>
+  </interface>
+
+  <script type="text/brightscript" uri="pkg:/source/Util.brs"/>
+
+  <script type="text/brightscript">
+  <![CDATA[
+    sub init()
+        m.dim = m.top.findNode("dim")
+        m.card = m.top.findNode("card")
+        m.resumeRect = m.top.findNode("resumeRect")
+        m.restartRect = m.top.findNode("restartRect")
+        m.resumeLabel = m.top.findNode("resumeLabel")
+        m.restartLabel = m.top.findNode("restartLabel")
+
+        m.focusIndex = 0  ' 0 = resume, 1 = restart
+        applyFocus()
+    end sub
+
+    sub onBookmarkChange()
+        secs = m.top.bookmarkSeconds
+        if secs < 0 then secs = 0
+        m.resumeLabel.text = "Resume from " + formatDuration(secs)
+    end sub
+
+    sub applyFocus()
+        focusedColor = "0x4f8ef7FF"
+        unfocusedColor = "0x222222FF"
+        if m.focusIndex = 0
+            m.resumeRect.color = focusedColor
+            m.restartRect.color = unfocusedColor
+        else
+            m.resumeRect.color = unfocusedColor
+            m.restartRect.color = focusedColor
+        end if
+    end sub
+
+    function onKeyEvent(key as string, press as boolean) as boolean
+        if not press then return false
+        if key = "up" or key = "down" or key = "left" or key = "right"
+            if m.focusIndex = 0
+                m.focusIndex = 1
+            else
+                m.focusIndex = 0
+            end if
+            applyFocus()
+            return true
+        end if
+        if key = "OK"
+            if m.focusIndex = 0
+                m.top.selected = "resume"
+            else
+                m.top.selected = "restart"
+            end if
+            return true
+        end if
+        if key = "back"
+            m.top.cancelled = true
+            return true
+        end if
+        return false
+    end function
+  ]]>
+  </script>
+
+  <children>
+    <Rectangle id="dim" color="0x000000CC" width="1280" height="720"/>
+    <Group id="card" translation="[340, 240]">
+        <Rectangle color="0x111111EE" width="600" height="240"/>
+        <Label
+            translation="[0, 24]"
+            width="600" height="48"
+            horizAlign="center" vertAlign="center"
+            font="font:MediumSystemFont"
+            color="0xFFFFFFFF"
+            text="Continue watching?"/>
+
+        <Rectangle id="resumeRect" translation="[60, 100]" width="220" height="80" color="0x4f8ef7FF"/>
+        <Label id="resumeLabel"
+            translation="[60, 100]"
+            width="220" height="80"
+            horizAlign="center" vertAlign="center"
+            font="font:SmallSystemFont"
+            color="0xFFFFFFFF"
+            text="Resume"/>
+
+        <Rectangle id="restartRect" translation="[320, 100]" width="220" height="80" color="0x222222FF"/>
+        <Label id="restartLabel"
+            translation="[320, 100]"
+            width="220" height="80"
+            horizAlign="center" vertAlign="center"
+            font="font:SmallSystemFont"
+            color="0xFFFFFFFF"
+            text="Play from beginning"/>
+    </Group>
+  </children>
+
+</component>
