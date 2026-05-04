@@ -26,7 +26,8 @@ sub showChannelSGScreen()
             albumId: 0,
             albumName: "",
             albumCoverUrl: ""
-        }
+        },
+        breadcrumb: []
     })
 
     ' Load persisted auth data from Registry

@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  MarkupGrid item renderer. Wraps a MediaButton and copies fields off the
+  ContentNode (custom fields stashed via addFields when building content).
+-->
+<component name="MediaTile" extends="Group">
+
+  <interface>
+    <field id="itemContent"   type="node"    onChange="onItemContent"/>
+    <field id="itemHasFocus"  type="boolean" onChange="onFocusChange"/>
+  </interface>
+
+  <script type="text/brightscript" uri="pkg:/source/MediaTileRender.brs"/>
+
+  <script type="text/brightscript">
+  <![CDATA[
+    sub init()
+        m.button = m.top.findNode("button")
+    end sub
+
+    sub onItemContent()
+        node = m.top.itemContent
+        if node = invalid then return
+
+        fields = {
+            aspect: node.aspect,
+            tileSize: node.tileSize,
+            coverUrl: node.coverUrl,
+            labelTop: node.labelTop,
+            labelBottom: node.labelBottom,
+            labelRows: node.labelRows,
+            itemId: node.id
+        }
+        applyTileFields(m.button, fields)
+    end sub
+
+    sub onFocusChange()
+        m.button.focused = m.top.itemHasFocus
+    end sub
+  ]]>
+  </script>
+
+  <children>
+    <MediaButton id="button"/>
+  </children>
+
+</component>

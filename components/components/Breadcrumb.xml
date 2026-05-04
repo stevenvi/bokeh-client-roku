@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Top-of-screen breadcrumb. Reads m.global.breadcrumb (array of strings)
+  and renders "A > B > C". Each non-player screen places one of these.
+-->
+<component name="Breadcrumb" extends="Group">
+
+  <script type="text/brightscript" uri="pkg:/source/BreadcrumbUtil.brs"/>
+
+  <script type="text/brightscript">
+  <![CDATA[
+    sub init()
+        m.label = m.top.findNode("crumbLabel")
+        m.global.observeField("breadcrumb", "render")
+        render()
+    end sub
+
+    sub render()
+        crumbs = m.global.breadcrumb
+        if crumbs = invalid then crumbs = []
+        truncated = truncateCrumbs(crumbs, 80)
+
+        text = ""
+        first = true
+        for each c in truncated
+            if not first then text = text + " > "
+            text = text + c
+            first = false
+        end for
+        m.label.text = text
+    end sub
+  ]]>
+  </script>
+
+  <children>
+    <Label id="crumbLabel"
+        translation="[40, 30]"
+        width="1200" height="32"
+        font="font:MediumSystemFont"
+        color="0xFFFFFFFF"/>
+  </children>
+
+</component>

@@ -22,12 +22,17 @@
 
         ' Decide which screen to show first
         if m.global.serverUrl = "" or m.global.serverUrl = invalid
-            pushScreen("ServerSetupScreen", {})
-        else if m.global.accessToken = "" or m.global.accessToken = invalid or isTokenExpired()
-            pushScreen("LoginScreen", {})
+            pushScreen("ServerSetupScreen", {}, "")
+        else if m.global.refreshToken = "" or m.global.refreshToken = invalid
+            pushScreen("LoginScreen", {}, "")
+        else if isTokenExpired()
+            ' Access token expired but we have a refresh token — try silent refresh
+            m.startupRefresh = true
+            onRefreshTimerFired()
         else
             startRefreshTimer()
-            pushScreen("HomeScreen", {})
+            m.global.breadcrumb = ["Home"]
+            pushScreen("HomeScreen", {}, "Home")
         end if
     end sub
 
@@ -90,8 +95,14 @@
             reg.Flush()
 
             startRefreshTimer()
+            if m.startupRefresh = true
+                m.startupRefresh = false
+                m.global.breadcrumb = ["Home"]
+                pushScreen("HomeScreen", {}, "Home")
+            end if
         else
             ' Refresh failed — clear credentials and go back to login
+            m.startupRefresh = false
             clearAuthAndLogin()
         end if
     end sub
@@ -119,7 +130,7 @@
     ' Navigation stack
     ' -------------------------------------------------------------------------
 
-    sub pushScreen(screenName as string, params as object)
+    sub pushScreen(screenName as string, params as object, crumb = "" as string)
         ' Hide the current top screen
         if m.navStack.count() > 0
             m.navStack[m.navStack.count() - 1].component.visible = false
@@ -134,7 +145,8 @@
             end for
         end if
 
-        m.navStack.push({component: newScreen, name: screenName})
+        hasCrumb = (crumb <> invalid and crumb <> "")
+        m.navStack.push({component: newScreen, name: screenName, hasCrumb: hasCrumb})
         newScreen.setFocus(true)
 
         updateMusicBarVisibility(screenName)
@@ -145,6 +157,19 @@
 
         topItem = m.navStack.pop()
         m.navContainer.removeChild(topItem.component)
+
+        if topItem.hasCrumb = true
+            crumbs = m.global.breadcrumb
+            if crumbs <> invalid and crumbs.count() > 0
+                newCrumbs = []
+                i = 0
+                while i < crumbs.count() - 1
+                    newCrumbs.push(crumbs[i])
+                    i = i + 1
+                end while
+                m.global.breadcrumb = newCrumbs
+            end if
+        end if
 
         if m.navStack.count() > 0
             newTop = m.navStack[m.navStack.count() - 1]
@@ -186,7 +211,19 @@
         if req = invalid or req.screen = invalid then return
         params = req.params
         if params = invalid then params = {}
-        pushScreen(req.screen, params)
+        crumb = req.crumb
+        if crumb = invalid then crumb = ""
+        pushScreen(req.screen, params, crumb)
+        if crumb <> ""
+            crumbs = m.global.breadcrumb
+            if crumbs = invalid then crumbs = []
+            newCrumbs = []
+            for each c in crumbs
+                newCrumbs.push(c)
+            end for
+            newCrumbs.push(crumb)
+            m.global.breadcrumb = newCrumbs
+        end if
     end sub
 
     sub onBackRequest(event as object)
@@ -218,7 +255,7 @@
         width="1280" height="720"
         loadDisplayMode="scaleToFit"/>
 
-    <Group id="navContainer" width="1280" height="720"/>
+    <Group id="navContainer"/>
 
     <MusicPlayerBar id="musicBar" translation="[0, 640]" visible="false"/>
 

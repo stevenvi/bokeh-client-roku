@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Small section label with a 2px underline. -->
+<component name="SectionHeader" extends="Group">
+
+  <interface>
+    <field id="text" type="string" onChange="onTextChange"/>
+  </interface>
+
+  <script type="text/brightscript">
+  <![CDATA[
+    sub init()
+        m.label = m.top.findNode("sectionLabel")
+        onTextChange()
+    end sub
+
+    sub onTextChange()
+        m.label.text = m.top.text
+    end sub
+  ]]>
+  </script>
+
+  <children>
+    <Label id="sectionLabel"
+        width="1200" height="32"
+        font="font:MediumSystemFont"
+        color="0xFFFFFFFF"/>
+    <Rectangle
+        translation="[0, 36]"
+        width="1200" height="2"
+        color="0x444444FF"/>
+  </children>
+
+</component>

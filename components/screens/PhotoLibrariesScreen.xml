@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Lists the photo collections passed in via the `collections` interface field.
+  No API call.
+-->
+<component name="PhotoLibrariesScreen" extends="Group">
+
+  <interface>
+    <field id="collections" type="array" onChange="onCollectionsChange"/>
+  </interface>
+
+  <script type="text/brightscript" uri="pkg:/source/ImageUrls.brs"/>
+  <script type="text/brightscript" uri="pkg:/source/Nav.brs"/>
+
+  <script type="text/brightscript">
+  <![CDATA[
+    sub init()
+        m.grid = m.top.findNode("photoGrid")
+        m.grid.observeField("itemSelected", "onItemSelected")
+        m.top.observeField("visible", "onVisibleChange")
+        m.collectionsList = []
+    end sub
+
+    sub onVisibleChange()
+        if m.top.visible then m.grid.setFocus(true)
+    end sub
+
+    sub onCollectionsChange()
+        colls = m.top.collections
+        if colls = invalid then return
+        m.collectionsList = colls
+
+        content = CreateObject("roSGNode", "ContentNode")
+        for each coll in colls
+            node = content.createChild("ContentNode")
+            node.addFields({
+                id: coll.id.ToStr(),
+                aspect: "square",
+                tileSize: 280,
+                coverUrl: coverForCollection(m.global.serverUrl, coll.id),
+                labelTop: coll.name,
+                labelBottom: "",
+                labelRows: 1
+            })
+        end for
+        m.grid.content = content
+        m.grid.setFocus(true)
+    end sub
+
+    sub onItemSelected()
+        idx = m.grid.itemSelected
+        if idx < 0 or idx >= m.collectionsList.count() then return
+        coll = m.collectionsList[idx]
+        navigate(m.top.getScene(), "PhotoCollectionScreen", {collectionId: coll.id, collectionName: coll.name}, coll.name)
+    end sub
+  ]]>
+  </script>
+
+  <children>
+    <Breadcrumb/>
+
+    <MarkupGrid
+        id="photoGrid"
+        translation="[40, 100]"
+        numColumns="4"
+        itemSize="[280, 320]"
+        itemSpacing="[20, 30]"
+        itemComponentName="MediaTile"
+        drawFocusFeedback="false"/>
+  </children>
+
+</component>

@@ -1,17 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Home screen: displays all top-level collections in a MarkupGrid.
-  GET /api/v1/collections → collection list with cover images.
-  Navigates to the appropriate collection screen based on collection type.
+  HomeScreen: shows up to 3 large category buttons (Photos / Videos / Audio).
+  Buckets collections by topLevelCategoryOf and renders one MediaButton per
+  non-empty bucket using the first matching collection's cover.
 -->
 <component name="HomeScreen" extends="Group">
+
+  <script type="text/brightscript" uri="pkg:/source/MediaTypes.brs"/>
+  <script type="text/brightscript" uri="pkg:/source/ImageUrls.brs"/>
+  <script type="text/brightscript" uri="pkg:/source/Nav.brs"/>
 
   <script type="text/brightscript">
   <![CDATA[
     sub init()
-        m.grid = m.top.findNode("collectionsGrid")
-        m.grid.observeField("itemSelected", "onItemSelected")
-        m.collections = []
+        m.usernameLabel = m.top.findNode("usernameLabel")
+        m.buttonRow = m.top.findNode("buttonRow")
+
+        if m.global.username <> invalid then m.usernameLabel.text = m.global.username
+
+        m.buckets = {photos: [], videos: [], audio: []}
+        m.activeButtons = []     ' parallel arrays of {key, label, button}
+        m.focusIndex = 0
+
         loadCollections()
     end sub
 
@@ -33,83 +43,139 @@
         collections = result.json
         if type(collections) <> "roArray" then return
 
-        m.collections = collections
-        content = CreateObject("roSGNode", "ContentNode")
-
+        photos = []
+        videos = []
+        audio = []
         for each coll in collections
-            child = CreateObject("roSGNode", "ContentNode")
-            child.title = coll.name
-            imgUrl = m.global.serverUrl + "/images/collections/" + coll.id.ToStr() + "/cover"
-            child.HDPosterUrl = imgUrl + "?access_token=" + m.global.accessToken + "&format=webp"
-            content.appendChild(child)
+            cat = topLevelCategoryOf(coll)
+            if cat = "photos" then photos.push(coll)
+            if cat = "videos" then videos.push(coll)
+            if cat = "audio" then audio.push(coll)
+        end for
+        m.buckets = {photos: photos, videos: videos, audio: audio}
+
+        ' Build buttons (in fixed display order)
+        order = [{key: "photos", label: "Photos"}, {key: "videos", label: "Videos"}, {key: "audio", label: "Audio"}]
+        m.activeButtons = []
+        for each entry in order
+            bucket = m.buckets[entry.key]
+            if bucket.count() > 0
+                btn = m.buttonRow.createChild("MediaButton")
+                btn.aspect = "square"
+                btn.tileSize = 360
+                btn.labelTop = entry.label
+                btn.labelRows = 1
+                first = bucket[0]
+                btn.coverUrl = coverForCollection(m.global.serverUrl, first.id)
+                btn.itemId = entry.key
+                btn.observeField("selected", "onButtonSelected")
+                m.activeButtons.push({key: entry.key, label: entry.label, button: btn})
+            end if
         end for
 
-        m.grid.content = content
-        m.grid.setFocus(true)
-    end sub
+        layoutButtons()
 
-    sub onItemSelected()
-        index = m.grid.itemSelected
-        if index < 0 or index >= m.collections.count() then return
-
-        coll = m.collections[index]
-        collType = coll.type
-
-        if collType = "image:photo"
-            m.top.getScene().navigateRequest = {
-                screen: "PhotoCollectionScreen",
-                params: {collectionId: coll.id, collectionName: coll.name}
-            }
-        else if collType = "video:movie"
-            m.top.getScene().navigateRequest = {
-                screen: "MovieCollectionScreen",
-                params: {collectionId: coll.id, collectionName: coll.name}
-            }
-        else if collType = "video:home_movie"
-            m.top.getScene().navigateRequest = {
-                screen: "HomeMovieCollectionScreen",
-                params: {collectionId: coll.id, collectionName: coll.name}
-            }
-        else if collType = "audio:music"
-            m.top.getScene().navigateRequest = {
-                screen: "MusicCollectionScreen",
-                params: {collectionId: coll.id, collectionName: coll.name}
-            }
+        if m.activeButtons.count() > 0
+            m.focusIndex = 0
+            applyFocus()
         end if
     end sub
+
+    sub layoutButtons()
+        n = m.activeButtons.count()
+        if n = 0 then return
+        tileSize = 360
+        gap = 40
+        totalW = n * tileSize + (n - 1) * gap
+        startX = Int((1280 - totalW) / 2)
+        y = 180
+        i = 0
+        while i < n
+            entry = m.activeButtons[i]
+            entry.button.translation = [startX + i * (tileSize + gap), y]
+            i = i + 1
+        end while
+    end sub
+
+    sub applyFocus()
+        i = 0
+        while i < m.activeButtons.count()
+            m.activeButtons[i].button.focused = (i = m.focusIndex)
+            i = i + 1
+        end while
+        m.top.setFocus(true)
+    end sub
+
+    sub onButtonSelected(event as object)
+        data = event.getData()
+        if data = invalid or data.itemId = invalid then return
+        navigateToCategory(data.itemId)
+    end sub
+
+    sub navigateToCategory(key as string)
+        bucket = m.buckets[key]
+        if bucket = invalid or bucket.count() = 0 then return
+        scene = m.top.getScene()
+        if key = "photos"
+            navigate(scene, "PhotoLibrariesScreen", {collections: bucket}, "Photos")
+        else if key = "videos"
+            navigate(scene, "VideoLibrariesScreen", {collections: bucket}, "Videos")
+        else if key = "audio"
+            navigate(scene, "AudioLibrariesScreen", {collections: bucket}, "Audio")
+        end if
+    end sub
+
+    function onKeyEvent(key as string, press as boolean) as boolean
+        if not press then return false
+        n = m.activeButtons.count()
+        if n = 0 then return false
+
+        if key = "left"
+            if m.focusIndex > 0
+                m.focusIndex = m.focusIndex - 1
+                applyFocus()
+            end if
+            return true
+        end if
+        if key = "right"
+            if m.focusIndex < n - 1
+                m.focusIndex = m.focusIndex + 1
+                applyFocus()
+            end if
+            return true
+        end if
+        if key = "OK"
+            if m.focusIndex >= 0 and m.focusIndex < n
+                navigateToCategory(m.activeButtons[m.focusIndex].key)
+            end if
+            return true
+        end if
+        return false
+    end function
   ]]>
   </script>
 
   <children>
-    <!-- Header bar -->
-    <Rectangle color="0x0f0f0fCC" width="1280" height="60" translation="[0, 0]"/>
+    <Breadcrumb/>
+
+    <Rectangle color="0x0f0f0fCC" width="1280" height="60" translation="[0, 80]"/>
     <Label
         text="Bokeh"
-        translation="[30, 0]"
+        translation="[30, 80]"
         width="300" height="60"
         vertAlign="center"
         font="font:LargeSystemFont"
         color="0xFFFFFFFF"/>
     <Label
         id="usernameLabel"
-        translation="[950, 0]"
+        translation="[950, 80]"
         width="300" height="60"
         horizAlign="right"
         vertAlign="center"
         font="font:SmallSystemFont"
         color="0xAAAAAAAA"/>
 
-    <MarkupGrid
-        id="collectionsGrid"
-        translation="[30, 72]"
-        width="1220" height="628"
-        numColumns="4"
-        itemSize="[280, 330]"
-        itemSpacing="[20, 20]"
-        itemComponentName="GridItemRenderer"
-        drawFocusFeedback="false"
-        focusXOffset="0"
-        focusYOffset="0"/>
+    <Group id="buttonRow" translation="[0, 0]"/>
   </children>
 
 </component>

@@ -1,0 +1,152 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Universal media button: cover image + optional labels + focus ring.
+  Used directly on screens (e.g. Home category buttons) and embedded in MediaTile
+  for grid renderers.
+  NOTE: corner-radius mask deferred — Phase 1 just uses a clean Poster.
+-->
+<component name="MediaButton" extends="Group">
+
+  <interface>
+    <field id="aspect"          type="string"        value="square"/>
+    <field id="tileSize"        type="integer"       value="280"/>
+    <field id="coverUrl"        type="string"        value=""/>
+    <field id="placeholderUri"  type="string"        value=""/>
+    <field id="labelTop"        type="string"        value=""/>
+    <field id="labelBottom"     type="string"        value=""/>
+    <field id="labelRows"       type="integer"       value="1"/>
+    <field id="cornerRadius"    type="integer"       value="12"/>
+    <field id="focused"         type="boolean"       value="false"/>
+    <field id="itemId"          type="string"        value=""/>
+    <field id="selected"        type="assocarray"    alwaysNotify="true"/>
+  </interface>
+
+  <script type="text/brightscript">
+  <![CDATA[
+    sub init()
+        m.focusRing = m.top.findNode("focusRing")
+        m.cover = m.top.findNode("cover")
+        m.labelTopNode = m.top.findNode("labelTop")
+        m.labelBottomNode = m.top.findNode("labelBottom")
+
+        m.top.observeField("aspect", "relayout")
+        m.top.observeField("tileSize", "relayout")
+        m.top.observeField("coverUrl", "onCoverChange")
+        m.top.observeField("labelTop", "onLabelTopChange")
+        m.top.observeField("labelBottom", "onLabelBottomChange")
+        m.top.observeField("labelRows", "relayout")
+        m.top.observeField("focused", "onFocusedChange")
+
+        relayout()
+        onCoverChange()
+        onLabelTopChange()
+        onLabelBottomChange()
+        onFocusedChange()
+    end sub
+
+    function aspectRatio(aspect as string) as float
+        if aspect = "wide43" then return 0.75
+        if aspect = "tall23" then return 1.5
+        if aspect = "tight" then return 1.0
+        if aspect = "artist" then return 1.0
+        return 1.0  ' square (default)
+    end function
+
+    function loadModeFor(aspect as string) as string
+        return "zoomToFill"
+    end function
+
+    sub relayout()
+        w = m.top.tileSize
+        if w <= 0 then w = 280
+        ratio = aspectRatio(m.top.aspect)
+        h = Int(w * ratio)
+
+        m.cover.width = w
+        m.cover.height = h
+        m.cover.loadDisplayMode = loadModeFor(m.top.aspect)
+
+        ' Focus ring sits behind cover. Black, thicker padding for visibility.
+        ringPad = 6
+        m.focusRing.width = w + ringPad * 2
+        m.focusRing.height = h + ringPad * 2
+        m.focusRing.translation = [-ringPad, -ringPad]
+
+        ' Labels positioned below cover
+        labelHeight = 28
+        m.labelTopNode.width = w
+        m.labelTopNode.height = labelHeight
+        m.labelTopNode.translation = [0, h + 4]
+
+        m.labelBottomNode.width = w
+        m.labelBottomNode.height = labelHeight
+        m.labelBottomNode.translation = [0, h + 4 + labelHeight]
+
+        rows = m.top.labelRows
+        if rows <= 0
+            m.labelTopNode.visible = false
+            m.labelBottomNode.visible = false
+        else if rows = 1
+            m.labelTopNode.visible = true
+            m.labelBottomNode.visible = false
+        else
+            m.labelTopNode.visible = true
+            m.labelBottomNode.visible = true
+        end if
+    end sub
+
+    sub onCoverChange()
+        ' Re-apply load mode every time URL changes — order of field updates
+        ' from the grid renderer is not guaranteed.
+        m.cover.loadDisplayMode = loadModeFor(m.top.aspect)
+        if m.top.coverUrl <> "" and m.top.coverUrl <> invalid
+            m.cover.uri = m.top.coverUrl
+        end if
+    end sub
+
+    sub onLabelTopChange()
+        m.labelTopNode.text = m.top.labelTop
+    end sub
+
+    sub onLabelBottomChange()
+        m.labelBottomNode.text = m.top.labelBottom
+    end sub
+
+    sub onFocusedChange()
+        m.focusRing.visible = m.top.focused
+    end sub
+
+    function onKeyEvent(key as string, press as boolean) as boolean
+        if press and key = "OK"
+            m.top.selected = {itemId: m.top.itemId}
+            return true
+        end if
+        return false
+    end function
+  ]]>
+  </script>
+
+  <children>
+    <Rectangle id="focusRing"
+        color="0x000000FF"
+        visible="false"
+        width="292" height="292"/>
+    <Poster id="cover"
+        width="280" height="280"
+        loadDisplayMode="zoomToFill"/>
+    <Label id="labelTop"
+        width="280" height="28"
+        font="font:SmallSystemFont"
+        color="0xFFFFFFFF"
+        horizAlign="center"
+        vertAlign="center"
+        truncateOnDelimiter=" "/>
+    <Label id="labelBottom"
+        width="280" height="28"
+        font="font:SmallestSystemFont"
+        color="0xAAAAAAAA"
+        horizAlign="center"
+        vertAlign="center"/>
+  </children>
+
+</component>
